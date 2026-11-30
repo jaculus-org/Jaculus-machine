@@ -139,9 +139,30 @@ struct Parser {
 };
 
 
-void printCfg(const CfgContent& cfg, std::ostream& os);
+struct Successor {
+    const Terminator* terminator;
+    size_t index;
+};
 
-CfgContent fromCfg(const Function& cfg);
+using AnnotationSite = std::variant<const Function*, const BasicBlock*, const Instruction*, const RegInfo*, const Terminator*, Successor>;
+struct Identifiers {
+    std::unordered_map<const Function*, FuncId> functions;
+    std::unordered_map<const BasicBlock*, BBLId> blocks;
+    std::unordered_map<const RegInfo*, RegId> registers;
+    std::unordered_map<const Constant*, PoolConstId> pool;
+
+    FuncId id(const Function* value) const { return functions.at(value); }
+    BBLId id(const BasicBlock* value) const { return blocks.at(value); }
+    RegId id(const RegInfo* value) const { return registers.at(value); }
+    PoolConstId id(const Constant* value) const { return pool.at(value); }
+};
+
+using Annotate = std::function<std::optional<Entries>(const AnnotationSite&, const Identifiers&)>;
+
+void printCfg(const CfgContent& cfg, std::ostream& os);
+void printCfg(const Function& cfg, std::ostream& os, const Annotate& annotate = {});
+
+CfgContent fromCfg(const Function& cfg, const Annotate& annotate = {});
 Function toCfg(const CfgContent& cfg);
 
 

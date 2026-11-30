@@ -1236,6 +1236,54 @@ Function decodeFunction(const CfgNode& node) {
     return fn;
 }
 
+void collectIdentifiers(const Function& fn, const CfgNode& node, Identifiers& ids) {
+    ids.functions.emplace(&fn, node.id);
+    auto block = fn.blocks.begin();
+    for (const auto& item : node.blocks) {
+        const auto& native = **block++;
+        ids.blocks.emplace(&native, item.id);
+        for (size_t i = 0; i < item.args.size(); ++i) {
+            ids.registers.emplace(native.args[i].get(), item.args[i].id);
+        }
+        for (size_t i = 0; i < item.instructions.size(); ++i) {
+            auto results = native.instructions[i]->res();
+            for (size_t r = 0; r < results.size(); ++r) {
+                ids.registers.emplace(results[r].get(), item.instructions[i].results[r].id);
+            }
+        }
+    }
+    for (size_t i = 0; i < node.pool.size(); ++i) {
+        ids.pool.emplace(&fn.constPool[i], node.pool[i].id);
+        collectIdentifiers(*std::get<std::unique_ptr<Function>>(fn.constPool[i].value), *node.pool[i].value, ids);
+    }
+}
+
+void annotateFunction(const Function& fn, CfgNode& node, const Annotate& annotate, const Identifiers& ids) {
+    node.annotations = annotate(&fn, ids);
+    auto block = fn.blocks.begin();
+    for (auto& item : node.blocks) {
+        const auto& native = **block++;
+        item.annotations = annotate(&native, ids);
+        for (size_t i = 0; i < item.args.size(); ++i) {
+            item.args[i].annotations = annotate(native.args[i].get(), ids);
+        }
+        for (size_t i = 0; i < item.instructions.size(); ++i) {
+            item.instructions[i].annotations = annotate(native.instructions[i].get(), ids);
+            auto results = native.instructions[i]->res();
+            for (size_t r = 0; r < results.size(); ++r) {
+                item.instructions[i].results[r].annotations = annotate(results[r].get(), ids);
+            }
+        }
+        item.terminator.annotations = annotate(&native.terminator, ids);
+        for (size_t i = 0; i < item.terminator.successors.size(); ++i) {
+            item.terminator.successors[i].annotations = annotate(Successor{&native.terminator, i}, ids);
+        }
+    }
+    for (size_t i = 0; i < node.pool.size(); ++i) {
+        annotateFunction(*std::get<std::unique_ptr<Function>>(fn.constPool[i].value), *node.pool[i].value, annotate, ids);
+    }
+}
+
 }  // namespace
 
 void printCfg(const CfgContent& cfg, std::ostream& os) {
@@ -1243,8 +1291,18 @@ void printCfg(const CfgContent& cfg, std::ostream& os) {
     os << '\n';
 }
 
-CfgContent fromCfg(const Function& cfg) {
-    return { encodeFunction(cfg) };
+void printCfg(const Function& cfg, std::ostream& os, const Annotate& annotate) {
+    printCfg(fromCfg(cfg, annotate), os);
+}
+
+CfgContent fromCfg(const Function& cfg, const Annotate& annotate) {
+    CfgContent result{ encodeFunction(cfg) };
+    if (annotate) {
+        Identifiers ids;
+        collectIdentifiers(cfg, result.data, ids);
+        annotateFunction(cfg, result.data, annotate, ids);
+    }
+    return result;
 }
 
 Function toCfg(const CfgContent& cfg) {

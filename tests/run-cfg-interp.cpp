@@ -12,6 +12,7 @@
 #include <jac/machine/machine.h>
 #include <jac/machine/values.h>
 
+#include "compiler/cfgTextUtil.h"
 #include "compiler/compileCfgInterpEvalFeature.h"
 #include "test262/harness.h"
 
@@ -34,7 +35,7 @@ using Machine = jac::ComposeMachine<
 namespace {
 
 Test262Result runEvalFileCfg(const std::string& path, bool isModule,
-                               const std::string& harnessDir, const DumpConfig&) {
+                             const std::string& harnessDir, const DumpConfig& dump) {
     Machine machine;
     jac::initializeIo(machine);
     machine.setHarnessDir(harnessDir);
@@ -47,16 +48,32 @@ Test262Result runEvalFileCfg(const std::string& path, bool isModule,
         machine.loadHarness();
 
         auto code = loadFile(path);
-        auto filename = std::filesystem::path(path).filename().string();
 
-        jac::Value evalResult = machine.eval(std::move(code), std::move(filename), isModule ? jac::EvalFlags::Module : jac::EvalFlags::Global);
+        std::shared_ptr<jac::cfg::Function> function;
+        if (cfgRunnerText::isInput(path)) {
+            std::string error;
+            auto parsed = cfgRunnerText::parse(code, error);
+            if (!parsed) {
+                return makeResult("fail", "parse", error, "SyntaxError");
+            }
+            jac::cfg::removeUnreachableBlocks(*parsed);
+            function = std::make_shared<jac::cfg::Function>(std::move(*parsed));
+        }
+        else {
+            function = machine.compileCfg(code, isModule ? jac::EvalFlags::Module : jac::EvalFlags::Global);
+        }
 
-        if (!isModule && JS_IsException(evalResult.getVal())) {
+        if (dump.cfgText) {
+            cfgRunnerText::dump(*function, path, dump.dir);
+        }
+
+        jac::Value evalResult = machine.evalCfg(function);
+        if (JS_IsException(evalResult.getVal())) {
             throw jac::ContextRef(machine.context()).getException();
         }
 
         std::optional<jac::Exception> rootError;
-        if (isModule) {
+        if (function->isAsync) {
             jac::FunctionFactory ff(machine.context());
             auto fail = ff.newFunction(noal::function([&rootError, &machine](jac::Value err) {
                 rootError = err.to<jac::Exception>();
@@ -92,5 +109,5 @@ Test262Result runEvalFileCfg(const std::string& path, bool isModule,
 
 
 int main(const int argc, const char* argv[]) {
-    return runnerMain(argc, argv, runEvalFileCfg);
+    return runnerMain(argc, argv, runEvalFileCfg, true);
 }

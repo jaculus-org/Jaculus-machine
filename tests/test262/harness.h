@@ -15,6 +15,7 @@
 struct DumpConfig {
     bool ast = false;
     bool cfg = false;
+    bool cfgText = false;
     bool bc = false;
     std::string dir = ".";
 };
@@ -169,7 +170,7 @@ Test262Result runEvalFile(const std::string& path, bool isModule,
 }
 
 template<typename RunFn>
-int runnerMain(int argc, const char* argv[], RunFn&& runFn) {
+int runnerMain(int argc, const char* argv[], RunFn&& runFn, bool supportsCfgText = false) {
     std::string path;
     bool isModule = false;
     std::string harnessDir;
@@ -211,6 +212,9 @@ int runnerMain(int argc, const char* argv[], RunFn&& runFn) {
         }
         else if (arg == "--dump-cfg") {
             dumpCfg.cfg = true;
+        }
+        else if (supportsCfgText && arg == "--dump-cfg-text") {
+            dumpCfg.cfgText = true;
         }
         else if (arg == "--dump-bc") {
             dumpCfg.bc = true;

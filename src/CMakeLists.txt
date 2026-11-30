@@ -9,6 +9,7 @@ set(JAC_MACHINE_SRC
     "jac/machine/compiler/ast2cfg.cpp"
     "jac/machine/compiler/opBodies.cpp"
     "jac/machine/compiler/cfg.cpp"
+    "jac/machine/compiler/cfgText.cpp"
 )
 
 

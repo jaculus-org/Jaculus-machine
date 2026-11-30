@@ -27,6 +27,8 @@
 #include <jac/machine/compiler/cfgUtil.h>
 
 #include "quickjs.h"
+
+#include "compiler/cfgTextUtil.h"
 #include "test262/harness.h"
 
 namespace fs = std::filesystem;
@@ -91,16 +93,14 @@ void dumpCFG(const jac::cfg::Function& cfgFunc, const std::string& inputPath,
     }
 }
 
-template<typename AST>
-std::vector<uint8_t> compileAndDump(const AST& node, const std::string& path,
+std::vector<uint8_t> compileAndDump(jac::cfg::Function cfgFunc, const std::string& path,
                                     bool isScript, const DumpConfig& dump) {
-    dumpAST(node, path, dump);
-
-    auto cfgEm = jac::cfg::ast2cfg(node);
-    auto cfgFunc = cfgEm.output();
     jac::cfg::removeUnreachableBlocks(cfgFunc);
 
     dumpCFG(cfgFunc, path, dump);
+    if (dump.cfgText) {
+        cfgRunnerText::dump(cfgFunc, path, dump.dir);
+    }
 
     BytecodeRoot root;
     if (isScript) {
@@ -151,7 +151,8 @@ std::vector<uint8_t> compileSource(const std::string& code, const std::string& p
 
     hoist(*node);
 
-    return compileAndDump(*node, path, isScript, dump);
+    dumpAST(*node, path, dump);
+    return compileAndDump(jac::cfg::ast2cfg(*node).output(), path, isScript, dump);
 }
 
 } // namespace
@@ -183,9 +184,20 @@ Test262Result runFile(const std::string& path, bool isModule,
 
         std::string parseError;
         std::string parseErrorConstructor;
-        auto bcData = isModule
-            ? compileSource(code, path, jac::ast::parseModule, jac::ast::hoistModule, false, dump, parseError, parseErrorConstructor)
-            : compileSource(code, path, jac::ast::parseScript, jac::ast::hoistScript, true, dump, parseError, parseErrorConstructor);
+        std::vector<uint8_t> bcData;
+        if (cfgRunnerText::isInput(path)) {
+            auto function = cfgRunnerText::parse(code, parseError);
+            if (!function) {
+                return makeResult("fail", "parse", parseError, "SyntaxError");
+            }
+            bcData = compileAndDump(std::move(*function), path, !isModule, dump);
+        }
+        else if (isModule) {
+            bcData = compileSource(code, path, jac::ast::parseModule, jac::ast::hoistModule, false, dump, parseError, parseErrorConstructor);
+        }
+        else {
+            bcData = compileSource(code, path, jac::ast::parseScript, jac::ast::hoistScript, true, dump, parseError, parseErrorConstructor);
+        }
 
         if (bcData.empty()) {
             return makeResult("fail", "parse", parseError, parseErrorConstructor);
@@ -218,5 +230,5 @@ Test262Result runFile(const std::string& path, bool isModule,
 
 
 int main(const int argc, const char* argv[]) {
-    return runnerMain(argc, argv, runFile);
+    return runnerMain(argc, argv, runFile, true);
 }

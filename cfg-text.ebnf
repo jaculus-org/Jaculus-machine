@@ -1,0 +1,40 @@
+document    = cfg ;
+cfg         = "cfg", FUNC, [ attributes ], [ annotations ], "{", { pool }, { block }, "}" ;
+pool        = "pool", POOLCONST, "=", cfg, ";" ;
+block       = "block", BBL, "(", definitions, ")", [ attributes ], [ annotations ], "{", { instruction }, "}", terminator, ";" ;
+
+instruction = [ results, "<-" ], NAME, regs, [ attributes ], [ annotations ], ";" ;
+results     = definition | "(", definitions, ")" ;
+definitions = [ definition, { ",", definition } ] ;
+definition  = REG, [ annotations ] ;
+regs        = [ REG, { ",", REG } ] ;
+
+terminator  = "jump", successor, "(", regs, ")", [ annotations ]
+            | "if", "(", REG, ")", "(", successor, ",", successor, ")", "(", regs, ")", [ annotations ]
+            | "exit", "(", regs, ")", [ annotations ] ;
+successor   = BBL, [ annotations ] ;
+
+attributes  = "[", [ entries ], "]" ;
+annotations = "!{", [ entries ], "}" ;
+entries     = entry, { ",", entry } ;
+entry       = NAME, "=", metadata ;
+metadata    = INTEGER | FLOAT | BOOL | NULL | STRING | FUNC | BBL | REG | POOLCONST
+            | "[", [ metadata, { ",", metadata } ], "]"
+            | "{", [ entries ], "}" ;
+
+FUNC        = "@", NAME ;
+BBL         = "^", NAME ;
+REG         = "%", NAME ;
+POOLCONST   = "$", NAME ;
+NAME        = ? ASCII letter or underscore followed by ASCII letters, digits, underscores or dots ? ;
+INTEGER     = ? decimal integer with optional sign ? ;
+FLOAT       = ? decimal number with decimal point or exponent, with optional sign ?
+            | ( "+" | "-" ), ( "nan" | "inf" ) ;
+STRING      = ? double-quoted string with simple backslash escapes and \xHH byte escapes ? ;
+BOOL        = "!true" | "!false" ;
+NULL        = "!null" ;
+COMMENT     = "#", { ? any character except a line ending ? } ;
+
+lexing      = ? Ignore whitespace, including line endings, and comments.
+                Each uppercase rule describes a lexical token or token
+                fragment, matched without intervening whitespace. ? ;

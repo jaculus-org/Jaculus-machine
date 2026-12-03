@@ -22,6 +22,7 @@
 #include <jac/machine/compiler/quickjsOps.h>
 #include <jac/machine/compiler/cfg.h>
 #include <jac/machine/compiler/opBodies.h>
+#include <jac/machine/compiler/opBindings.h>
 #include <jac/machine/functionFactory.h>
 #include <jac/util.h>
 
@@ -253,6 +254,10 @@ struct RegContent {
         Value value = std::move(std::get<Value>(content));
         content = Used{};
         return value;
+    }
+
+    JSValue takeJSValue(JSContext* ctx) {
+        return takeValue().toJSValue(ctx);
     }
 
     const RawValue& getRaw() const {
@@ -489,7 +494,7 @@ inline void printState(const Frame& frame) {
             std::cout << "Value(" << std::flush << valStr(content.getValue()) << ")" << std::endl;
         }
         else if (content.isSlot()) {
-            const auto slot = content.getSlot();
+            auto slot = content.getSlot();
             std::cout << "Slot(" << (slot.val->isGlobal() ? "global" : "local") << ", " << slot.val.get() << ")" << std::endl;
         }
         else if (content.isRaw()) {
@@ -524,644 +529,728 @@ inline void moveRegs(Frame& f, const std::vector<Reg>& from, const std::vector<R
 }
 
 
+struct PrimitiveBackend {
+    using Handler = std::optional<ExecResult> (*)(Frame&, const Operation&, std::vector<RegContent>&, std::vector<RegContent>&);
+
+    static std::optional<ExecResult> CreateLocal(Frame& f, const Operation& op, std::vector<RegContent>& args, std::vector<RegContent>& res) {
+        JSValue isConstVal = args[0].takeJSValue(f.ctx);
+        bool isConst = JS_ToBool(f.ctx, isConstVal);
+        JS_FreeValue(f.ctx, isConstVal);
+        res.emplace_back(Slot::make(f.ctx, Value(JS_UNINITIALIZED), isConst));
+        return std::nullopt;
+    }
+
+    static std::optional<ExecResult> CreateUndefined(Frame& f, const Operation& op, std::vector<RegContent>& args, std::vector<RegContent>& res) {
+        res.emplace_back(Value(JS_UNDEFINED));
+        return std::nullopt;
+    }
+
+    static std::optional<ExecResult> BitNot(Frame& f, const Operation& op, std::vector<RegContent>& args, std::vector<RegContent>& res) {
+        int32_t operand;
+        JSValue operandVal = args[0].takeJSValue(f.ctx);
+        int conversionResult = JS_ToInt32(f.ctx, &operand, operandVal);
+        JS_FreeValue(f.ctx, operandVal);
+        if (conversionResult) {
+            JSValue exc = JS_GetException(f.ctx);
+            res.emplace_back(Value(JS_UNDEFINED));
+            res.emplace_back(Value(exc));
+            res.emplace_back(RawValue{ true });
+        }
+        else {
+            res.emplace_back(Value(JS_NewInt32(f.ctx, ~operand)));
+            res.emplace_back(Value(JS_UNDEFINED));
+            res.emplace_back(RawValue{ false });
+        }
+        return std::nullopt;
+    }
+
+    static std::optional<ExecResult> UnPlus(Frame& f, const Operation& op, std::vector<RegContent>& args, std::vector<RegContent>& res) {
+        int32_t exception = 0;
+        JSValue operand = args[0].takeJSValue(f.ctx);
+        JSValue num = quickjs_ops::toNumber(f.ctx, operand, &exception);
+        JS_FreeValue(f.ctx, operand);
+        if (exception) {
+            JSValue exc = JS_GetException(f.ctx);
+            res.emplace_back(Value(JS_UNDEFINED));
+            res.emplace_back(Value(exc));
+            res.emplace_back(RawValue{ true });
+        }
+        else {
+            res.emplace_back(Value(num));
+            res.emplace_back(Value(JS_UNDEFINED));
+            res.emplace_back(RawValue{ false });
+        }
+        return std::nullopt;
+    }
+
+    static std::optional<ExecResult> UnMinus(Frame& f, const Operation& op, std::vector<RegContent>& args, std::vector<RegContent>& res) {
+        int32_t exception = 0;
+        JSValue operand = args[0].takeJSValue(f.ctx);
+        JSValue num = quickjs_ops::toNumber(f.ctx, operand, &exception);
+        JS_FreeValue(f.ctx, operand);
+        if (exception) {
+            JSValue exc = JS_GetException(f.ctx);
+            res.emplace_back(Value(JS_UNDEFINED));
+            res.emplace_back(Value(exc));
+            res.emplace_back(RawValue{ true });
+            return std::nullopt;
+        }
+        switch (JS_VALUE_GET_NORM_TAG(num)) {
+            case JS_TAG_INT: res.emplace_back(Value(JS_NewInt32(f.ctx, -JS_VALUE_GET_INT(num)))); break;
+            case JS_TAG_FLOAT64: res.emplace_back(Value(JS_NewFloat64(f.ctx, -JS_VALUE_GET_FLOAT64(num)))); break;
+            default: assert(false && "Unexpected type after conversion to number"); break;
+        }
+        JS_FreeValue(f.ctx, num);
+        res.emplace_back(Value(JS_UNDEFINED));
+        res.emplace_back(RawValue{ false });
+        return std::nullopt;
+    }
+
+    static std::optional<ExecResult> Load(Frame& f, const Operation& op, std::vector<RegContent>& args, std::vector<RegContent>& res) {
+        auto slot = args[0].getSlot();
+        Value val = slot.load();
+        if (std::holds_alternative<JSValue>(val.val) && JS_IsException(std::get<JSValue>(val.val))) {
+            JSValue exc = JS_GetException(f.ctx);
+            res.emplace_back(Value(JS_UNDEFINED));
+            res.emplace_back(slot);
+            res.emplace_back(Value(exc));
+            res.emplace_back(RawValue{ true });
+        }
+        else {
+            res.emplace_back(std::move(val));
+            res.emplace_back(slot);
+            res.emplace_back(Value(JS_UNDEFINED));
+            res.emplace_back(RawValue{ false });
+        }
+        return std::nullopt;
+    }
+
+    static std::optional<ExecResult> Dup(Frame& f, const Operation& op, std::vector<RegContent>& args, std::vector<RegContent>& res) {
+        if (args[0].isSlot()) {
+            auto slot = args[0].getSlot();
+            res.emplace_back(slot);
+            res.emplace_back(slot);
+        }
+        else if (args[0].isValue()) {
+            auto value = args[0].takeValue();
+            res.emplace_back(value);
+            res.emplace_back(value.dup(f.ctx));
+        }
+        else {
+            auto raw = args[0].getRaw();
+            res.emplace_back(raw);
+            res.emplace_back(std::move(raw));
+        }
+        return std::nullopt;
+    }
+
+    static std::optional<ExecResult> Kill(Frame& f, const Operation& op, std::vector<RegContent>& args, std::vector<RegContent>& res) {
+        if (args[0].isValue()) {
+            auto value = args[0].takeValue();
+            value.free(f.ctx);
+        }
+        return std::nullopt;
+    }
+
+    static std::optional<ExecResult> CreateGlobalSlot(Frame& f, const Operation& op, std::vector<RegContent>& args, std::vector<RegContent>& res) {
+        JSValue ident = args[0].takeJSValue(f.ctx);
+        if (!JS_IsString(ident)) {
+            assert(false && "Exception during CreateGlobalSlot (identifier is not a string)");
+        }
+        size_t len;
+        const char* name = JS_ToCStringLen(f.ctx, &len, ident);
+        if (name == nullptr) {
+            assert(false && "Exception during CreateGlobalSlot (failed to convert identifier to C string)");
+        }
+        std::string nameStr(name, len);
+        JS_FreeCString(f.ctx, name);
+        JS_FreeValue(f.ctx, ident);
+
+        JSValue kindVal = args[1].takeJSValue(f.ctx);
+        int32_t kind = 0;
+        JS_ToInt32(f.ctx, &kind, kindVal);
+        JS_FreeValue(f.ctx, kindVal);
+        bool isConst = (kind == 2);
+        res.emplace_back(Slot::makeGlobal(f.ctx, nameStr, isConst));
+        return std::nullopt;
+    }
+
+    static std::optional<ExecResult> GetGlobalRef(Frame& f, const Operation& op, std::vector<RegContent>& args, std::vector<RegContent>& res) {
+        JSValue ident = args[0].takeJSValue(f.ctx);
+        if (!JS_IsString(ident)) {
+            assert(false && "Exception during GetGlobalRef (identifier is not a string)");
+        }
+        size_t len;
+        const char* name = JS_ToCStringLen(f.ctx, &len, ident);
+        if (name == nullptr) {
+            assert(false && "Exception during GetGlobalRef (failed to convert identifier to C string)");
+        }
+        std::string nameStr(name, len);
+        JS_FreeCString(f.ctx, name);
+        JS_FreeValue(f.ctx, ident);
+        res.emplace_back(Slot::makeGlobal(f.ctx, nameStr));
+        return std::nullopt;
+    }
+
+    static std::optional<ExecResult> Div(Frame& f, const Operation& op, std::vector<RegContent>& args, std::vector<RegContent>& res) {
+        int32_t exception = 0;
+        JSValue lhs = args[0].takeJSValue(f.ctx);
+        JSValue rhs = args[1].takeJSValue(f.ctx);
+        JSValue result = quickjs_ops::div(f.ctx, lhs, rhs, &exception);
+        JS_FreeValue(f.ctx, lhs);
+        JS_FreeValue(f.ctx, rhs);
+        if (exception) {
+            JSValue exc = JS_GetException(f.ctx);
+            res.emplace_back(Value(JS_UNDEFINED));
+            res.emplace_back(Value(exc));
+            res.emplace_back(RawValue{ true });
+        }
+        else {
+            res.emplace_back(Value(result));
+            res.emplace_back(Value(JS_UNDEFINED));
+            res.emplace_back(RawValue{ false });
+        }
+        return std::nullopt;
+    }
+
+    static std::optional<ExecResult> Rem(Frame& f, const Operation& op, std::vector<RegContent>& args, std::vector<RegContent>& res) {
+        int32_t exception = 0;
+        JSValue lhs = args[0].takeJSValue(f.ctx);
+        JSValue rhs = args[1].takeJSValue(f.ctx);
+        JSValue result = quickjs_ops::rem(f.ctx, lhs, rhs, &exception);
+        JS_FreeValue(f.ctx, lhs);
+        JS_FreeValue(f.ctx, rhs);
+        if (exception) {
+            JSValue exc = JS_GetException(f.ctx);
+            res.emplace_back(Value(JS_UNDEFINED));
+            res.emplace_back(Value(exc));
+            res.emplace_back(RawValue{ true });
+        }
+        else {
+            res.emplace_back(Value(result));
+            res.emplace_back(Value(JS_UNDEFINED));
+            res.emplace_back(RawValue{ false });
+        }
+        return std::nullopt;
+    }
+
+    static std::optional<ExecResult> Pow(Frame& f, const Operation& op, std::vector<RegContent>& args, std::vector<RegContent>& res) {
+        int32_t exception = 0;
+        JSValue lhs = args[0].takeJSValue(f.ctx);
+        JSValue rhs = args[1].takeJSValue(f.ctx);
+        JSValue result = quickjs_ops::pow(f.ctx, lhs, rhs, &exception);
+        JS_FreeValue(f.ctx, lhs);
+        JS_FreeValue(f.ctx, rhs);
+        if (exception) {
+            JSValue exc = JS_GetException(f.ctx);
+            res.emplace_back(Value(JS_UNDEFINED));
+            res.emplace_back(Value(exc));
+            res.emplace_back(RawValue{ true });
+        }
+        else {
+            res.emplace_back(Value(result));
+            res.emplace_back(Value(JS_UNDEFINED));
+            res.emplace_back(RawValue{ false });
+        }
+        return std::nullopt;
+    }
+
+    static std::optional<ExecResult> Bitwise(Frame& f, const Operation& op, std::vector<RegContent>& args, std::vector<RegContent>& res) {
+        int32_t lhs;
+        int32_t rhs;
+        JSValue lhsVal = args[0].takeJSValue(f.ctx);
+        JSValue rhsVal = args[1].takeJSValue(f.ctx);
+        int conversionResult = JS_ToInt32(f.ctx, &lhs, lhsVal);
+        if (!conversionResult) {
+            conversionResult = JS_ToInt32(f.ctx, &rhs, rhsVal);
+        }
+        JS_FreeValue(f.ctx, lhsVal);
+        JS_FreeValue(f.ctx, rhsVal);
+        if (conversionResult) {
+            JSValue exc = JS_GetException(f.ctx);
+            res.emplace_back(Value(JS_UNDEFINED));
+            res.emplace_back(Value(exc));
+            res.emplace_back(RawValue{ true });
+            return std::nullopt;
+        }
+        switch (op.op) {
+            case Opcode::LShift: res.emplace_back(Value(JS_NewInt32(f.ctx, lhs << (static_cast<uint32_t>(rhs) % 32)))); break;
+            case Opcode::RShift: res.emplace_back(Value(JS_NewInt32(f.ctx, lhs >> (static_cast<uint32_t>(rhs) % 32)))); break;
+            case Opcode::URShift: res.emplace_back(Value(JS_NewUint32(f.ctx, static_cast<uint32_t>(lhs) >> (static_cast<uint32_t>(rhs) % 32)))); break;
+            case Opcode::BitAnd: res.emplace_back(Value(JS_NewInt32(f.ctx, lhs & rhs))); break;
+            case Opcode::BitOr: res.emplace_back(Value(JS_NewInt32(f.ctx, lhs | rhs))); break;
+            case Opcode::BitXor: res.emplace_back(Value(JS_NewInt32(f.ctx, lhs ^ rhs))); break;
+            default: assert(false); break;
+        }
+        res.emplace_back(Value(JS_UNDEFINED));
+        res.emplace_back(RawValue{ false });
+        return std::nullopt;
+    }
+
+    static std::optional<ExecResult> Eq(Frame& f, const Operation& op, std::vector<RegContent>& args, std::vector<RegContent>& res) {
+        int32_t exception = 0;
+        JSValue lhs = args[0].takeJSValue(f.ctx);
+        JSValue rhs = args[1].takeJSValue(f.ctx);
+        bool result = quickjs_ops::equal(f.ctx, lhs, rhs, &exception);
+        JS_FreeValue(f.ctx, lhs);
+        JS_FreeValue(f.ctx, rhs);
+        if (exception) {
+            JSValue exc = JS_GetException(f.ctx);
+            res.emplace_back(Value(JS_UNDEFINED));
+            res.emplace_back(Value(exc));
+            res.emplace_back(RawValue{ true });
+        }
+        else {
+            res.emplace_back(Value(JS_NewBool(f.ctx, result)));
+            res.emplace_back(Value(JS_UNDEFINED));
+            res.emplace_back(RawValue{ false });
+        }
+        return std::nullopt;
+    }
+
+    static std::optional<ExecResult> Neq(Frame& f, const Operation& op, std::vector<RegContent>& args, std::vector<RegContent>& res) {
+        int32_t exception = 0;
+        JSValue lhs = args[0].takeJSValue(f.ctx);
+        JSValue rhs = args[1].takeJSValue(f.ctx);
+        bool result = quickjs_ops::equal(f.ctx, lhs, rhs, &exception);
+        JS_FreeValue(f.ctx, lhs);
+        JS_FreeValue(f.ctx, rhs);
+        if (exception) {
+            JSValue exc = JS_GetException(f.ctx);
+            res.emplace_back(Value(JS_UNDEFINED));
+            res.emplace_back(Value(exc));
+            res.emplace_back(RawValue{ true });
+        }
+        else {
+            res.emplace_back(Value(JS_NewBool(f.ctx, !result)));
+            res.emplace_back(Value(JS_UNDEFINED));
+            res.emplace_back(RawValue{ false });
+        }
+        return std::nullopt;
+    }
+
+    static std::optional<ExecResult> BoolNot(Frame& f, const Operation& op, std::vector<RegContent>& args, std::vector<RegContent>& res) {
+        JSValue operand = args[0].takeJSValue(f.ctx);
+        res.emplace_back(Value(JS_NewBool(f.ctx, !JS_ToBool(f.ctx, operand))));
+        JS_FreeValue(f.ctx, operand);
+        return std::nullopt;
+    }
+
+    static std::optional<ExecResult> StrictEqual(Frame& f, const Operation& op, std::vector<RegContent>& args, std::vector<RegContent>& res) {
+        int32_t exception = 0;
+        JSValue lhs = args[0].takeJSValue(f.ctx);
+        JSValue rhs = args[1].takeJSValue(f.ctx);
+        bool result = quickjs_ops::strictEqual(f.ctx, lhs, rhs, &exception);
+        JS_FreeValue(f.ctx, lhs);
+        JS_FreeValue(f.ctx, rhs);
+        res.emplace_back(Value(JS_NewBool(f.ctx, op.op == Opcode::StrictEq ? result : !result)));
+        return std::nullopt;
+    }
+
+    static std::optional<ExecResult> Compare(Frame& f, const Operation& op, std::vector<RegContent>& args, std::vector<RegContent>& res) {
+        int32_t exception = 0;
+        JSValue lhs = args[0].takeJSValue(f.ctx);
+        JSValue rhs = args[1].takeJSValue(f.ctx);
+        bool result = false;
+        switch (op.op) {
+            case Opcode::Gt: result = quickjs_ops::greater(f.ctx, lhs, rhs, &exception); break;
+            case Opcode::Gte: result = quickjs_ops::greaterEq(f.ctx, lhs, rhs, &exception); break;
+            case Opcode::Lt: result = quickjs_ops::less(f.ctx, lhs, rhs, &exception); break;
+            case Opcode::Lte: result = quickjs_ops::lessEq(f.ctx, lhs, rhs, &exception); break;
+            default: assert(false); break;
+        }
+        JS_FreeValue(f.ctx, lhs);
+        JS_FreeValue(f.ctx, rhs);
+        if (exception) {
+            res.emplace_back(Value(JS_UNDEFINED));
+            res.emplace_back(Value(JS_GetException(f.ctx)));
+            res.emplace_back(RawValue{ true });
+        }
+        else {
+            res.emplace_back(Value(JS_NewBool(f.ctx, result)));
+            res.emplace_back(Value(JS_UNDEFINED));
+            res.emplace_back(RawValue{ false });
+        }
+        return std::nullopt;
+    }
+
+    static std::optional<ExecResult> GetMember(Frame& f, const Operation& op, std::vector<RegContent>& args, std::vector<RegContent>& res) {
+        JSValue obj = args[0].takeJSValue(f.ctx);
+        JSValue id = args[1].takeJSValue(f.ctx);
+        JSAtom atom = JS_ValueToAtom(f.ctx, id);
+        JSValue prop = JS_GetProperty(f.ctx, obj, atom);
+        JS_FreeValue(f.ctx, obj);
+        JS_FreeValue(f.ctx, id);
+        JS_FreeAtom(f.ctx, atom);
+        if (JS_IsException(prop)) {
+            JSValue exc = JS_GetException(f.ctx);
+            res.emplace_back(Value(JS_UNDEFINED));
+            res.emplace_back(Value(exc));
+            res.emplace_back(RawValue{ true });
+        }
+        else {
+            res.emplace_back(Value(prop));
+            res.emplace_back(Value(JS_UNDEFINED));
+            res.emplace_back(RawValue{ false });
+        }
+        return std::nullopt;
+    }
+
+    static std::optional<ExecResult> Store(Frame& f, const Operation& op, std::vector<RegContent>& args, std::vector<RegContent>& res) {
+        auto val = args[0].takeValue();
+        auto slot = args[1].getSlot();
+        if (slot.val->isConst() && slot.val->isInitialized()) {
+            val.free(f.ctx);
+            JS_ThrowTypeError(f.ctx, "assignment to constant variable");
+            JSValue exc = JS_GetException(f.ctx);
+            res.emplace_back(slot);
+            res.emplace_back(Value(exc));
+            res.emplace_back(RawValue{ true });
+            return std::nullopt;
+        }
+        if (slot.val->isGlobal() && !std::holds_alternative<JSValue>(val.val)) {
+            val = Value(val.toJSValue(f.ctx));
+        }
+        slot.store(val);
+        slot.val->markInitialized();
+        res.emplace_back(slot);
+        res.emplace_back(Value(JS_UNDEFINED));
+        res.emplace_back(RawValue{ false });
+        return std::nullopt;
+    }
+
+    static std::optional<ExecResult> SetMember(Frame& f, const Operation& op, std::vector<RegContent>& args, std::vector<RegContent>& res) {
+        JSValue obj = args[0].takeJSValue(f.ctx);
+        JSValue id = args[1].takeJSValue(f.ctx);
+        JSValue val = args[2].takeJSValue(f.ctx);
+        JSAtom atom = JS_ValueToAtom(f.ctx, id);
+        JS_FreeValue(f.ctx, id);
+        JSValue exVal = JS_UNDEFINED;
+        bool hadEx = false;
+        if (JS_SetProperty(f.ctx, obj, atom, val) < 0) {
+            exVal = JS_GetException(f.ctx);
+            hadEx = true;
+        }
+        JS_FreeValue(f.ctx, obj);
+        JS_FreeAtom(f.ctx, atom);
+        res.emplace_back(Value(exVal));
+        res.emplace_back(RawValue{ hadEx });
+        return std::nullopt;
+    }
+
+    static std::optional<ExecResult> Call(Frame& f, const Operation& op, std::vector<RegContent>& args, std::vector<RegContent>& res) {
+        assert(args[0].isValue() && "Call target must be value or closure");
+        if (std::holds_alternative<Closure>(args[0].getValue().val)) {
+            Closure closure = std::get<Closure>(args[0].takeValue().val);
+            std::vector<RegContent> callArgs;
+            for (size_t i = 1; i < args.size(); i++) {
+                callArgs.push_back(RegContent{ args[i].takeContent() });
+            }
+            f.state = RunState::Suspended;
+            return ExecResult{ Calls{
+                Callee{ std::move(closure) },
+                Operands{ std::move(callArgs) }
+            }};
+        }
+        JSValue resVal = JS_UNDEFINED;
+        JSValue exVal = JS_UNDEFINED;
+        bool hadEx = false;
+        JSValue jsFn = args[0].takeJSValue(f.ctx);
+        std::vector<JSValue> callArgs;
+        for (size_t i = 1; i < args.size(); i++) {
+            callArgs.push_back(args[i].takeJSValue(f.ctx));
+        }
+        resVal = JS_Call(f.ctx, jsFn, JS_UNDEFINED, callArgs.size(), callArgs.data());
+        JS_FreeValue(f.ctx, jsFn);
+        if (JS_IsException(resVal)) {
+            resVal = JS_UNDEFINED;
+            exVal = JS_GetException(f.ctx);
+            hadEx = true;
+        }
+        for (auto arg : callArgs) {
+            JS_FreeValue(f.ctx, arg);
+        }
+        res.emplace_back(Value(resVal));
+        res.emplace_back(Value(exVal));
+        res.emplace_back(RawValue{ hadEx });
+        return std::nullopt;
+    }
+
+    static std::optional<ExecResult> CallMethod(Frame& f, const Operation& op, std::vector<RegContent>& args, std::vector<RegContent>& res) {
+        JSValue obj = args[0].takeJSValue(f.ctx);
+        JSValue method = args[1].takeJSValue(f.ctx);
+        JSValue resVal = JS_UNDEFINED;
+        JSValue exVal = JS_UNDEFINED;
+        bool hadEx = false;
+        if (JS_IsException(method)) {
+            resVal = JS_UNDEFINED;
+            exVal = JS_GetException(f.ctx);
+            hadEx = true;
+        }
+        else {
+            std::vector<JSValue> callArgs;
+            for (size_t i = 2; i < args.size(); i++) {
+                callArgs.push_back(args[i].takeJSValue(f.ctx));
+            }
+            resVal = JS_Call(f.ctx, method, obj, callArgs.size(), callArgs.data());
+            for (auto arg : callArgs) {
+                JS_FreeValue(f.ctx, arg);
+            }
+            if (JS_IsException(resVal)) {
+                resVal = JS_UNDEFINED;
+                exVal = JS_GetException(f.ctx);
+                hadEx = true;
+            }
+        }
+        JS_FreeValue(f.ctx, obj);
+        JS_FreeValue(f.ctx, method);
+        res.emplace_back(Value(resVal));
+        res.emplace_back(Value(exVal));
+        res.emplace_back(RawValue{ hadEx });
+        return std::nullopt;
+    }
+
+    static std::optional<ExecResult> Construct(Frame& f, const Operation& op, std::vector<RegContent>& args, std::vector<RegContent>& res) {
+        JSValue ctor = args[0].takeJSValue(f.ctx);
+        std::vector<JSValue> callArgs;
+        for (size_t i = 1; i < args.size(); i++) {
+            callArgs.push_back(args[i].takeJSValue(f.ctx));
+        }
+        JSValue resVal = JS_CallConstructor(f.ctx, ctor, callArgs.size(), callArgs.data());
+        JSValue exVal = JS_UNDEFINED;
+        bool hadEx = false;
+        JS_FreeValue(f.ctx, ctor);
+        for (auto arg : callArgs) {
+            JS_FreeValue(f.ctx, arg);
+        }
+        if (JS_IsException(resVal)) {
+            resVal = JS_UNDEFINED;
+            exVal = JS_GetException(f.ctx);
+            hadEx = true;
+        }
+        res.emplace_back(Value(resVal));
+        res.emplace_back(Value(exVal));
+        res.emplace_back(RawValue{ hadEx });
+        return std::nullopt;
+    }
+
+    static std::optional<ExecResult> Await(Frame& f, const Operation& op, std::vector<RegContent>& args, std::vector<RegContent>& res) {
+        assert(f.func.isAsync && "Await executed in non-async function");
+        JSValue awaitable = args[0].takeJSValue(f.ctx);
+        freeOperands(f.ctx, args);
+        f.state = RunState::Suspended;
+        return ExecResult{ Awaiting{ awaitable } };
+    }
+
+    static std::optional<ExecResult> MakeClosure(Frame& f, const Operation& op, std::vector<RegContent>& args, std::vector<RegContent>& res) {
+        auto code = args[0].getRawAs<Code>();
+        std::vector<Slot> capturedVars;
+        for (size_t i = 1; i < args.size(); i++) {
+            capturedVars.push_back(args[i].getSlot());
+        }
+        res.emplace_back(Value{ Closure{ code, std::move(capturedVars) } });
+        return std::nullopt;
+    }
+
+    static std::optional<ExecResult> ToPrimitive(Frame& f, const Operation& op, std::vector<RegContent>& args, std::vector<RegContent>& res) {
+        JSValue value = args[0].takeJSValue(f.ctx);
+        int32_t exception = 0;
+        JSValue result = quickjs_ops::toPrimitive(f.ctx, value, &exception);
+        JS_FreeValue(f.ctx, value);
+        if (exception) {
+            res.emplace_back(Value(JS_UNDEFINED));
+            res.emplace_back(Value(JS_GetException(f.ctx)));
+            res.emplace_back(RawValue{ true });
+        }
+        else {
+            res.emplace_back(Value(result));
+            res.emplace_back(Value(JS_UNDEFINED));
+            res.emplace_back(RawValue{ false });
+        }
+        return std::nullopt;
+    }
+
+    static std::optional<ExecResult> StringConcat(Frame& f, const Operation& op, std::vector<RegContent>& args, std::vector<RegContent>& res) {
+        JSValue lhs = args[0].takeJSValue(f.ctx);
+        JSValue rhs = args[1].takeJSValue(f.ctx);
+        assert((JS_IsString(lhs) || JS_IsString(rhs)) && "StringConcat requires a string operand");
+        int32_t exception = 0;
+        JSValue result = quickjs_ops::add(f.ctx, lhs, rhs, &exception);
+        JS_FreeValue(f.ctx, lhs);
+        JS_FreeValue(f.ctx, rhs);
+        if (exception) {
+            res.emplace_back(Value(JS_UNDEFINED));
+            res.emplace_back(Value(JS_GetException(f.ctx)));
+            res.emplace_back(RawValue{ true });
+        }
+        else {
+            res.emplace_back(Value(result));
+            res.emplace_back(Value(JS_UNDEFINED));
+            res.emplace_back(RawValue{ false });
+        }
+        return std::nullopt;
+    }
+
+    static std::optional<ExecResult> ArithmeticSlow(Frame& f, const Operation& op, std::vector<RegContent>& args, std::vector<RegContent>& res) {
+        JSValue lhs = args[0].takeJSValue(f.ctx);
+        JSValue rhs = args[1].takeJSValue(f.ctx);
+        int32_t exception = 0;
+        JSValue result = JS_UNDEFINED;
+        switch (op.op) {
+            case Opcode::AddSlow:
+                result = quickjs_ops::add(f.ctx, lhs, rhs, &exception);
+                break;
+            case Opcode::SubSlow:
+                result = quickjs_ops::sub(f.ctx, lhs, rhs, &exception);
+                break;
+            case Opcode::MulSlow:
+                result = quickjs_ops::mul(f.ctx, lhs, rhs, &exception);
+                break;
+            default:
+                assert(false);
+                break;
+        }
+        JS_FreeValue(f.ctx, lhs);
+        JS_FreeValue(f.ctx, rhs);
+        if (exception) {
+            res.emplace_back(Value(JS_UNDEFINED));
+            res.emplace_back(Value(JS_GetException(f.ctx)));
+            res.emplace_back(RawValue{ true });
+        }
+        else {
+            res.emplace_back(Value(result));
+            res.emplace_back(Value(JS_UNDEFINED));
+            res.emplace_back(RawValue{ false });
+        }
+        return std::nullopt;
+    }
+
+    static std::optional<ExecResult> GetTag(Frame& f, const Operation& op, std::vector<RegContent>& args, std::vector<RegContent>& res) {
+        Tag tag = getTag(args[0].getValue());
+        res.emplace_back(args[0].takeContent());
+        res.emplace_back(RawValue{ tag });
+        return std::nullopt;
+    }
+
+    static std::optional<ExecResult> CmpEqTag(Frame& f, const Operation& op, std::vector<RegContent>& args, std::vector<RegContent>& res) {
+        Tag lhs = args[0].getTag();
+        Tag rhs = args[1].getTag();
+        res.emplace_back(RawValue{ lhs == rhs });
+        return std::nullopt;
+    }
+
+    static std::optional<ExecResult> UnboxI32(Frame& f, const Operation& op, std::vector<RegContent>& args, std::vector<RegContent>& res) {
+        JSValue operand = args[0].takeJSValue(f.ctx);
+        assert(JS_VALUE_GET_NORM_TAG(operand) == JS_TAG_INT && "UnboxI32 requires value with runtime tag Int");
+        int32_t payload = JS_VALUE_GET_INT(operand);
+        JS_FreeValue(f.ctx, operand);
+        res.emplace_back(RawValue{ payload });
+        return std::nullopt;
+    }
+
+    static std::optional<ExecResult> UnboxF64(Frame& f, const Operation& op, std::vector<RegContent>& args, std::vector<RegContent>& res) {
+        JSValue operand = args[0].takeJSValue(f.ctx);
+        assert(JS_VALUE_GET_NORM_TAG(operand) == JS_TAG_FLOAT64 && "UnboxF64 requires value with runtime tag Float64");
+        double payload = JS_VALUE_GET_FLOAT64(operand);
+        JS_FreeValue(f.ctx, operand);
+        res.emplace_back(RawValue{ payload });
+        return std::nullopt;
+    }
+
+    static std::optional<ExecResult> BoxI32(Frame& f, const Operation& op, std::vector<RegContent>& args, std::vector<RegContent>& res) {
+        int32_t payload = args[0].getI32();
+        res.emplace_back(Value(JS_NewInt32(f.ctx, payload)));
+        return std::nullopt;
+    }
+
+    static std::optional<ExecResult> BoxF64(Frame& f, const Operation& op, std::vector<RegContent>& args, std::vector<RegContent>& res) {
+        double payload = args[0].getF64();
+        res.emplace_back(Value(__JS_NewFloat64(f.ctx, payload)));
+        return std::nullopt;
+    }
+
+    static std::optional<ExecResult> AddI32(Frame& f, const Operation& op, std::vector<RegContent>& args, std::vector<RegContent>& res) {
+        int32_t lhs = args[0].getI32();
+        int32_t rhs = args[1].getI32();
+        int64_t r64 = static_cast<int64_t>(lhs) + static_cast<int64_t>(rhs);
+        int32_t result = static_cast<int32_t>(r64);
+        res.emplace_back(RawValue{ result });
+        res.emplace_back(RawValue{ result != r64 });
+        return std::nullopt;
+    }
+
+    static std::optional<ExecResult> SubI32(Frame& f, const Operation& op, std::vector<RegContent>& args, std::vector<RegContent>& res) {
+        int32_t lhs = args[0].getI32();
+        int32_t rhs = args[1].getI32();
+        int64_t r64 = static_cast<int64_t>(lhs) - static_cast<int64_t>(rhs);
+        int32_t result = static_cast<int32_t>(r64);
+        res.emplace_back(RawValue{ result });
+        res.emplace_back(RawValue{ result != r64 });
+        return std::nullopt;
+    }
+
+    static std::optional<ExecResult> MulI32(Frame& f, const Operation& op, std::vector<RegContent>& args, std::vector<RegContent>& res) {
+        int32_t lhs = args[0].getI32();
+        int32_t rhs = args[1].getI32();
+        int64_t r64 = static_cast<int64_t>(lhs) * static_cast<int64_t>(rhs);
+        int32_t result = static_cast<int32_t>(r64);
+        res.emplace_back(RawValue{ result });
+        res.emplace_back(RawValue{ result != r64 || (r64 == 0 && (lhs | rhs) < 0) });
+        return std::nullopt;
+    }
+
+    static std::optional<ExecResult> AddF64(Frame& f, const Operation& op, std::vector<RegContent>& args, std::vector<RegContent>& res) {
+        double lhs = args[0].getF64();
+        double rhs = args[1].getF64();
+        res.emplace_back(RawValue{ lhs + rhs });
+        return std::nullopt;
+    }
+
+    static std::optional<ExecResult> SubF64(Frame& f, const Operation& op, std::vector<RegContent>& args, std::vector<RegContent>& res) {
+        double lhs = args[0].getF64();
+        double rhs = args[1].getF64();
+        res.emplace_back(RawValue{ lhs - rhs });
+        return std::nullopt;
+    }
+
+    static std::optional<ExecResult> MulF64(Frame& f, const Operation& op, std::vector<RegContent>& args, std::vector<RegContent>& res) {
+        double lhs = args[0].getF64();
+        double rhs = args[1].getF64();
+        res.emplace_back(RawValue{ lhs * rhs });
+        return std::nullopt;
+    }
+
+    static std::optional<ExecResult> I32ToF64(Frame& f, const Operation& op, std::vector<RegContent>& args, std::vector<RegContent>& res) {
+        int32_t payload = args[0].getI32();
+        res.emplace_back(RawValue{ static_cast<double>(payload) });
+        return std::nullopt;
+    }
+};
+
+
 // nullopt to continue, value to pause execution
 inline std::optional<ExecResult> evalOperation(Frame& f, const Operation& op) {
-    JSContext* ctx = f.ctx;
-    auto takeJSValue = [ctx](RegContent& content) { return content.takeValue().toJSValue(ctx); };
-
     std::vector<RegContent> args;
     for (const auto& arg : op.args) {
         args.push_back(f.getReg(arg));
     }
 
-    std::vector<RegContent> res;
-    switch (op.op) {
-        case Opcode::CreateLocal: {
-            JSValue isConstVal = takeJSValue(args[0]);
-            bool isConst = JS_ToBool(ctx, isConstVal);
-            JS_FreeValue(ctx, isConstVal);
-            res.emplace_back(Slot::make(ctx, Value(JS_UNINITIALIZED), isConst));
-        } break;
-        case Opcode::CreateUndefined: res.emplace_back(Value(JS_UNDEFINED)); break;
-        case Opcode::BitNot: {
-            int32_t operand;
-            JSValue operandVal = takeJSValue(args[0]);
-            int conversionResult = JS_ToInt32(ctx, &operand, operandVal);
-            JS_FreeValue(ctx, operandVal);
-            if (conversionResult) {
-                JSValue exc = JS_GetException(ctx);
-                res.emplace_back(Value(JS_UNDEFINED));
-                res.emplace_back(Value(exc));
-                res.emplace_back(RawValue{ true });
-            }
-            else {
-                res.emplace_back(Value(JS_NewInt32(ctx, ~operand)));
-                res.emplace_back(Value(JS_UNDEFINED));
-                res.emplace_back(RawValue{ false });
-            }
-        } break;
-        case Opcode::UnPlus: {
-            int32_t exception = 0;
-            JSValue operand = takeJSValue(args[0]);
-            JSValue num = quickjs_ops::toNumber(ctx, operand, &exception);
-            JS_FreeValue(ctx, operand);
-            if (exception) {
-                JSValue exc = JS_GetException(ctx);
-                res.emplace_back(Value(JS_UNDEFINED));
-                res.emplace_back(Value(exc));
-                res.emplace_back(RawValue{ true });
-            }
-            else {
-                res.emplace_back(Value(num));
-                res.emplace_back(Value(JS_UNDEFINED));
-                res.emplace_back(RawValue{ false });
-            }
-        } break;
-        case Opcode::UnMinus: {
-            int32_t exception = 0;
-            JSValue operand = takeJSValue(args[0]);
-            JSValue num = quickjs_ops::toNumber(ctx, operand, &exception);
-            JS_FreeValue(ctx, operand);
-            if (exception) {
-                JSValue exc = JS_GetException(ctx);
-                res.emplace_back(Value(JS_UNDEFINED));
-                res.emplace_back(Value(exc));
-                res.emplace_back(RawValue{ true });
-                break;
-            }
-            switch (JS_VALUE_GET_NORM_TAG(num)) {
-                case JS_TAG_INT: res.emplace_back(Value(JS_NewInt32(ctx, -JS_VALUE_GET_INT(num)))); break;
-                case JS_TAG_FLOAT64: res.emplace_back(Value(JS_NewFloat64(ctx, -JS_VALUE_GET_FLOAT64(num)))); break;
-                default: assert(false && "Unexpected type after conversion to number"); break;
-            }
-            JS_FreeValue(ctx, num);
-            res.emplace_back(Value(JS_UNDEFINED));
-            res.emplace_back(RawValue{ false });
-        } break;
-        case Opcode::Load: {
-            auto slot = args[0].getSlot();
-            Value val = slot.load();
-            if (std::holds_alternative<JSValue>(val.val) && JS_IsException(std::get<JSValue>(val.val))) {
-                JSValue exc = JS_GetException(ctx);
-                res.emplace_back(Value(JS_UNDEFINED));
-                res.emplace_back(slot);
-                res.emplace_back(Value(exc));
-                res.emplace_back(RawValue{ true });
-            }
-            else {
-                res.emplace_back(std::move(val));
-                res.emplace_back(slot);
-                res.emplace_back(Value(JS_UNDEFINED));
-                res.emplace_back(RawValue{ false });
-            }
-        } break;
-        case Opcode::Dup:
-            if (args[0].isSlot()) {
-                auto slot = args[0].getSlot();
-                res.emplace_back(slot);
-                res.emplace_back(slot);
-            }
-            else if (args[0].isValue()) {
-                auto value = args[0].takeValue();
-                res.emplace_back(value);
-                res.emplace_back(value.dup(ctx));
-            }
-            else {
-                auto raw = args[0].getRaw();
-                res.emplace_back(raw);
-                res.emplace_back(std::move(raw));
-            }
-            break;
-        case Opcode::Kill:
-            if (args[0].isValue()) {
-                auto value = args[0].takeValue();
-                value.free(ctx);
-            }
-            break;
-        case Opcode::CreateGlobalSlot: {
-            JSValue ident = takeJSValue(args[0]);
-            if (!JS_IsString(ident)) {
-                assert(false && "Exception during CreateGlobalSlot (identifier is not a string)");
-            }
-            size_t len;
-            const char* name = JS_ToCStringLen(ctx, &len, ident);
-            if (name == nullptr) {
-                assert(false && "Exception during CreateGlobalSlot (failed to convert identifier to C string)");
-            }
-            std::string nameStr(name, len);
-            JS_FreeCString(ctx, name);
-            JS_FreeValue(ctx, ident);
-
-            JSValue kindVal = takeJSValue(args[1]);
-            int32_t kind = 0;
-            JS_ToInt32(ctx, &kind, kindVal);
-            JS_FreeValue(ctx, kindVal);
-            bool isConst = (kind == 2);
-            res.emplace_back(Slot::makeGlobal(ctx, nameStr, isConst));
-        } break;
-        case Opcode::GetGlobalRef: {
-            JSValue ident = takeJSValue(args[0]);
-            if (!JS_IsString(ident)) {
-                assert(false && "Exception during GetGlobalRef (identifier is not a string)");
-            }
-            size_t len;
-            const char* name = JS_ToCStringLen(ctx, &len, ident);
-            if (name == nullptr) {
-                assert(false && "Exception during GetGlobalRef (failed to convert identifier to C string)");
-            }
-            std::string nameStr(name, len);
-            JS_FreeCString(ctx, name);
-            JS_FreeValue(ctx, ident);
-            res.emplace_back(Slot::makeGlobal(ctx, nameStr));
-        } break;
-        case Opcode::Div: {
-            int32_t exception = 0;
-            JSValue lhs = takeJSValue(args[0]);
-            JSValue rhs = takeJSValue(args[1]);
-            JSValue result = quickjs_ops::div(ctx, lhs, rhs, &exception);
-            JS_FreeValue(ctx, lhs);
-            JS_FreeValue(ctx, rhs);
-            if (exception) {
-                JSValue exc = JS_GetException(ctx);
-                res.emplace_back(Value(JS_UNDEFINED));
-                res.emplace_back(Value(exc));
-                res.emplace_back(RawValue{ true });
-            }
-            else {
-                res.emplace_back(Value(result));
-                res.emplace_back(Value(JS_UNDEFINED));
-                res.emplace_back(RawValue{ false });
-            }
-        } break;
-        case Opcode::Rem: {
-            int32_t exception = 0;
-            JSValue lhs = takeJSValue(args[0]);
-            JSValue rhs = takeJSValue(args[1]);
-            JSValue result = quickjs_ops::rem(ctx, lhs, rhs, &exception);
-            JS_FreeValue(ctx, lhs);
-            JS_FreeValue(ctx, rhs);
-            if (exception) {
-                JSValue exc = JS_GetException(ctx);
-                res.emplace_back(Value(JS_UNDEFINED));
-                res.emplace_back(Value(exc));
-                res.emplace_back(RawValue{ true });
-            }
-            else {
-                res.emplace_back(Value(result));
-                res.emplace_back(Value(JS_UNDEFINED));
-                res.emplace_back(RawValue{ false });
-            }
-        } break;
-        case Opcode::Pow: {
-            int32_t exception = 0;
-            JSValue lhs = takeJSValue(args[0]);
-            JSValue rhs = takeJSValue(args[1]);
-            JSValue result = quickjs_ops::pow(ctx, lhs, rhs, &exception);
-            JS_FreeValue(ctx, lhs);
-            JS_FreeValue(ctx, rhs);
-            if (exception) {
-                JSValue exc = JS_GetException(ctx);
-                res.emplace_back(Value(JS_UNDEFINED));
-                res.emplace_back(Value(exc));
-                res.emplace_back(RawValue{ true });
-            }
-            else {
-                res.emplace_back(Value(result));
-                res.emplace_back(Value(JS_UNDEFINED));
-                res.emplace_back(RawValue{ false });
-            }
-        } break;
-        case Opcode::LShift: case Opcode::RShift: case Opcode::URShift:
-        case Opcode::BitAnd: case Opcode::BitOr: case Opcode::BitXor: {
-            int32_t lhs;
-            int32_t rhs;
-            JSValue lhsVal = takeJSValue(args[0]);
-            JSValue rhsVal = takeJSValue(args[1]);
-            int conversionResult = JS_ToInt32(ctx, &lhs, lhsVal);
-            if (!conversionResult) {
-                conversionResult = JS_ToInt32(ctx, &rhs, rhsVal);
-            }
-            JS_FreeValue(ctx, lhsVal);
-            JS_FreeValue(ctx, rhsVal);
-            if (conversionResult) {
-                JSValue exc = JS_GetException(ctx);
-                res.emplace_back(Value(JS_UNDEFINED));
-                res.emplace_back(Value(exc));
-                res.emplace_back(RawValue{ true });
-                break;
-            }
-            switch (op.op) {
-                case Opcode::LShift:   res.emplace_back(Value(JS_NewInt32(ctx, lhs << (static_cast<uint32_t>(rhs) % 32)))); break;
-                case Opcode::RShift:   res.emplace_back(Value(JS_NewInt32(ctx, lhs >> (static_cast<uint32_t>(rhs) % 32)))); break;
-                case Opcode::URShift:  res.emplace_back(Value(JS_NewUint32(ctx, static_cast<uint32_t>(lhs) >> (static_cast<uint32_t>(rhs) % 32)))); break;
-                case Opcode::BitAnd:   res.emplace_back(Value(JS_NewInt32(ctx, lhs & rhs))); break;
-                case Opcode::BitOr:    res.emplace_back(Value(JS_NewInt32(ctx, lhs | rhs))); break;
-                case Opcode::BitXor:   res.emplace_back(Value(JS_NewInt32(ctx, lhs ^ rhs))); break;
-                default: assert(false); break;
-            }
-            res.emplace_back(Value(JS_UNDEFINED));
-            res.emplace_back(RawValue{ false });
-        } break;
-        case Opcode::Eq: {
-            int32_t exception = 0;
-            JSValue lhs = takeJSValue(args[0]);
-            JSValue rhs = takeJSValue(args[1]);
-            bool result = quickjs_ops::equal(ctx, lhs, rhs, &exception);
-            JS_FreeValue(ctx, lhs);
-            JS_FreeValue(ctx, rhs);
-            if (exception) {
-                JSValue exc = JS_GetException(ctx);
-                res.emplace_back(Value(JS_UNDEFINED));
-                res.emplace_back(Value(exc));
-                res.emplace_back(RawValue{ true });
-            }
-            else {
-                res.emplace_back(Value(JS_NewBool(ctx, result)));
-                res.emplace_back(Value(JS_UNDEFINED));
-                res.emplace_back(RawValue{ false });
-            }
-        } break;
-        case Opcode::Neq: {
-            int32_t exception = 0;
-            JSValue lhs = takeJSValue(args[0]);
-            JSValue rhs = takeJSValue(args[1]);
-            bool result = quickjs_ops::equal(ctx, lhs, rhs, &exception);
-            JS_FreeValue(ctx, lhs);
-            JS_FreeValue(ctx, rhs);
-            if (exception) {
-                JSValue exc = JS_GetException(ctx);
-                res.emplace_back(Value(JS_UNDEFINED));
-                res.emplace_back(Value(exc));
-                res.emplace_back(RawValue{ true });
-            }
-            else {
-                res.emplace_back(Value(JS_NewBool(ctx, !result)));
-                res.emplace_back(Value(JS_UNDEFINED));
-                res.emplace_back(RawValue{ false });
-            }
-        } break;
-        case Opcode::BoolNot: {
-            JSValue operand = takeJSValue(args[0]);
-            res.emplace_back(Value(JS_NewBool(ctx, !JS_ToBool(ctx, operand))));
-            JS_FreeValue(ctx, operand);
-        } break;
-        case Opcode::StrictEq:
-        case Opcode::StrictNeq: {
-            int32_t exception = 0;
-            JSValue lhs = takeJSValue(args[0]);
-            JSValue rhs = takeJSValue(args[1]);
-            bool result = quickjs_ops::strictEqual(ctx, lhs, rhs, &exception);
-            JS_FreeValue(ctx, lhs);
-            JS_FreeValue(ctx, rhs);
-            res.emplace_back(Value(JS_NewBool(ctx, op.op == Opcode::StrictEq ? result : !result)));
-        } break;
-        case Opcode::Gt:
-        case Opcode::Gte:
-        case Opcode::Lt:
-        case Opcode::Lte: {
-            int32_t exception = 0;
-            JSValue lhs = takeJSValue(args[0]);
-            JSValue rhs = takeJSValue(args[1]);
-            bool result = false;
-            switch (op.op) {
-                case Opcode::Gt:  result = quickjs_ops::greater(ctx, lhs, rhs, &exception); break;
-                case Opcode::Gte: result = quickjs_ops::greaterEq(ctx, lhs, rhs, &exception); break;
-                case Opcode::Lt:  result = quickjs_ops::less(ctx, lhs, rhs, &exception); break;
-                case Opcode::Lte: result = quickjs_ops::lessEq(ctx, lhs, rhs, &exception); break;
-                default: assert(false); break;
-            }
-            JS_FreeValue(ctx, lhs);
-            JS_FreeValue(ctx, rhs);
-            if (exception) {
-                res.emplace_back(Value(JS_UNDEFINED));
-                res.emplace_back(Value(JS_GetException(ctx)));
-                res.emplace_back(RawValue{ true });
-            }
-            else {
-                res.emplace_back(Value(JS_NewBool(ctx, result)));
-                res.emplace_back(Value(JS_UNDEFINED));
-                res.emplace_back(RawValue{ false });
-            }
-        } break;
-        case Opcode::GetMember: {
-            JSValue obj = takeJSValue(args[0]);
-            JSValue id = takeJSValue(args[1]);
-            JSAtom atom = JS_ValueToAtom(ctx, id);
-            JSValue prop = JS_GetProperty(ctx, obj, atom);
-            JS_FreeValue(ctx, obj);
-            JS_FreeValue(ctx, id);
-            JS_FreeAtom(ctx, atom);
-            if (JS_IsException(prop)) {
-                JSValue exc = JS_GetException(ctx);
-                res.emplace_back(Value(JS_UNDEFINED));
-                res.emplace_back(Value(exc));
-                res.emplace_back(RawValue{ true });
-            }
-            else {
-                res.emplace_back(Value(prop));
-                res.emplace_back(Value(JS_UNDEFINED));
-                res.emplace_back(RawValue{ false });
-            }
-        } break;
-        case Opcode::Store: {
-            auto val = args[0].takeValue();
-            auto slot = args[1].getSlot();
-            if (slot.val->isConst() && slot.val->isInitialized()) {
-                val.free(ctx);
-                JS_ThrowTypeError(ctx, "assignment to constant variable");
-                JSValue exc = JS_GetException(ctx);
-                res.emplace_back(slot);
-                res.emplace_back(Value(exc));
-                res.emplace_back(RawValue{ true });
-                break;
-            }
-            if (slot.val->isGlobal() && !std::holds_alternative<JSValue>(val.val)) {
-                val = Value(val.toJSValue(ctx));
-            }
-            slot.store(val);
-            slot.val->markInitialized();
-            res.emplace_back(slot);
-            res.emplace_back(Value(JS_UNDEFINED));
-            res.emplace_back(RawValue{ false });
-        } break;
-        case Opcode::SetMember: {
-            JSValue obj = takeJSValue(args[0]);
-            JSValue id = takeJSValue(args[1]);
-            JSValue val = takeJSValue(args[2]);
-            JSAtom atom = JS_ValueToAtom(ctx, id);
-            JS_FreeValue(ctx, id);
-            JSValue exVal = JS_UNDEFINED;
-            bool hadEx = false;
-            if (JS_SetProperty(ctx, obj, atom, val) < 0) {
-                exVal = JS_GetException(ctx);
-                hadEx = true;
-            }
-            JS_FreeValue(ctx, obj);
-            JS_FreeAtom(ctx, atom);
-            res.emplace_back(Value(exVal));
-            res.emplace_back(RawValue{ hadEx });
-        } break;
-        case Opcode::Call: {
-            assert(args[0].isValue() && "Call target must be value or closure");
-            if (std::holds_alternative<Closure>(args[0].getValue().val)) {
-                Closure closure = std::get<Closure>(args[0].takeValue().val);
-                std::vector<RegContent> callArgs;
-                for (size_t i = 1; i < args.size(); i++) {
-                    callArgs.push_back(RegContent{ args[i].takeContent() });
-                }
-                f.state = RunState::Suspended;
-                return ExecResult{ Calls{
-                    Callee{ std::move(closure) },
-                    Operands{ std::move(callArgs) }
-                }};
-            }
-            JSValue resVal = JS_UNDEFINED;
-            JSValue exVal = JS_UNDEFINED;
-            bool hadEx = false;
-            JSValue jsFn = takeJSValue(args[0]);
-            std::vector<JSValue> callArgs;
-            for (size_t i = 1; i < args.size(); i++) {
-                callArgs.push_back(takeJSValue(args[i]));
-            }
-            resVal = JS_Call(ctx, jsFn, JS_UNDEFINED, callArgs.size(), callArgs.data());
-            JS_FreeValue(ctx, jsFn);
-            if (JS_IsException(resVal)) {
-                resVal = JS_UNDEFINED;
-                exVal = JS_GetException(ctx);
-                hadEx = true;
-            }
-            for (auto arg : callArgs) {
-                JS_FreeValue(ctx, arg);
-            }
-            res.emplace_back(Value(resVal));
-            res.emplace_back(Value(exVal));
-            res.emplace_back(RawValue{ hadEx });
-        } break;
-        case Opcode::CallMethod: {
-            JSValue obj = takeJSValue(args[0]);
-            JSValue method = takeJSValue(args[1]);
-            JSValue resVal = JS_UNDEFINED;
-            JSValue exVal = JS_UNDEFINED;
-            bool hadEx = false;
-            if (JS_IsException(method)) {
-                resVal = JS_UNDEFINED;
-                exVal = JS_GetException(ctx);
-                hadEx = true;
-            }
-            else {
-                std::vector<JSValue> callArgs;
-                for (size_t i = 2; i < args.size(); i++) {
-                    callArgs.push_back(takeJSValue(args[i]));
-                }
-                resVal = JS_Call(ctx, method, obj, callArgs.size(), callArgs.data());
-                for (auto arg : callArgs) {
-                    JS_FreeValue(ctx, arg);
-                }
-                if (JS_IsException(resVal)) {
-                    resVal = JS_UNDEFINED;
-                    exVal = JS_GetException(ctx);
-                    hadEx = true;
-                }
-            }
-            JS_FreeValue(ctx, obj);
-            JS_FreeValue(ctx, method);
-            res.emplace_back(Value(resVal));
-            res.emplace_back(Value(exVal));
-            res.emplace_back(RawValue{ hadEx });
-        } break;
-        case Opcode::Construct: {
-            JSValue ctor = takeJSValue(args[0]);
-            std::vector<JSValue> callArgs;
-            for (size_t i = 1; i < args.size(); i++) {
-                callArgs.push_back(takeJSValue(args[i]));
-            }
-            JSValue resVal = JS_CallConstructor(ctx, ctor, callArgs.size(), callArgs.data());
-            JSValue exVal = JS_UNDEFINED;
-            bool hadEx = false;
-            JS_FreeValue(ctx, ctor);
-            for (auto arg : callArgs) {
-                JS_FreeValue(ctx, arg);
-            }
-            if (JS_IsException(resVal)) {
-                resVal = JS_UNDEFINED;
-                exVal = JS_GetException(ctx);
-                hadEx = true;
-            }
-            res.emplace_back(Value(resVal));
-            res.emplace_back(Value(exVal));
-            res.emplace_back(RawValue{ hadEx });
-        } break;
-        case Opcode::Await: {
-            assert(f.func.isAsync && "Await executed in non-async function");
-            JSValue awaitable = takeJSValue(args[0]);
-            freeOperands(ctx, args);
-            f.state = RunState::Suspended;
-            return ExecResult{ Awaiting{ awaitable } };
-        }
-        case Opcode::MakeClosure: {
-            auto code = args[0].getRawAs<Code>();
-            std::vector<Slot> capturedVars;
-            for (size_t i = 1; i < args.size(); i++) {
-                capturedVars.push_back(args[i].getSlot());
-            }
-            res.emplace_back(Value{ Closure{ code, std::move(capturedVars) } });
-        } break;
-        case Opcode::ToPrimitive: {
-            JSValue value = takeJSValue(args[0]);
-            int32_t exception = 0;
-            JSValue result = quickjs_ops::toPrimitive(ctx, value, &exception);
-            JS_FreeValue(ctx, value);
-            if (exception) {
-                res.emplace_back(Value(JS_UNDEFINED));
-                res.emplace_back(Value(JS_GetException(ctx)));
-                res.emplace_back(RawValue{ true });
-            }
-            else {
-                res.emplace_back(Value(result));
-                res.emplace_back(Value(JS_UNDEFINED));
-                res.emplace_back(RawValue{ false });
-            }
-        } break;
-        case Opcode::StringConcat: {
-            JSValue lhs = takeJSValue(args[0]);
-            JSValue rhs = takeJSValue(args[1]);
-            assert((JS_IsString(lhs) || JS_IsString(rhs)) && "StringConcat requires a string operand");
-            int32_t exception = 0;
-            JSValue result = quickjs_ops::add(ctx, lhs, rhs, &exception);
-            JS_FreeValue(ctx, lhs);
-            JS_FreeValue(ctx, rhs);
-            if (exception) {
-                res.emplace_back(Value(JS_UNDEFINED));
-                res.emplace_back(Value(JS_GetException(ctx)));
-                res.emplace_back(RawValue{ true });
-            }
-            else {
-                res.emplace_back(Value(result));
-                res.emplace_back(Value(JS_UNDEFINED));
-                res.emplace_back(RawValue{ false });
-            }
-        } break;
-        case Opcode::AddSlow:
-        case Opcode::SubSlow:
-        case Opcode::MulSlow: {
-            JSValue lhs = takeJSValue(args[0]);
-            JSValue rhs = takeJSValue(args[1]);
-            int32_t exception = 0;
-            JSValue result = JS_UNDEFINED;
-            switch (op.op) {
-                case Opcode::AddSlow:
-                    result = quickjs_ops::add(ctx, lhs, rhs, &exception);
-                    break;
-                case Opcode::SubSlow:
-                    result = quickjs_ops::sub(ctx, lhs, rhs, &exception);
-                    break;
-                case Opcode::MulSlow:
-                    result = quickjs_ops::mul(ctx, lhs, rhs, &exception);
-                    break;
-                default:
-                    assert(false);
-                    break;
-            }
-            JS_FreeValue(ctx, lhs);
-            JS_FreeValue(ctx, rhs);
-            if (exception) {
-                res.emplace_back(Value(JS_UNDEFINED));
-                res.emplace_back(Value(JS_GetException(ctx)));
-                res.emplace_back(RawValue{ true });
-            }
-            else {
-                res.emplace_back(Value(result));
-                res.emplace_back(Value(JS_UNDEFINED));
-                res.emplace_back(RawValue{ false });
-            }
-        } break;
-        case Opcode::GetTag: {
-            Tag tag = getTag(args[0].getValue());
-            res.emplace_back(args[0].takeContent());
-            res.emplace_back(RawValue{ tag });
-        } break;
-        case Opcode::CmpEqTag: {
-            Tag lhs = args[0].getTag();
-            Tag rhs = args[1].getTag();
-            res.emplace_back(RawValue{ lhs == rhs });
-        } break;
-        case Opcode::UnboxI32: {
-            JSValue operand = takeJSValue(args[0]);
-            assert(JS_VALUE_GET_NORM_TAG(operand) == JS_TAG_INT && "UnboxI32 requires value with runtime tag Int");
-            int32_t payload = JS_VALUE_GET_INT(operand);
-            JS_FreeValue(ctx, operand);
-            res.emplace_back(RawValue{ payload });
-        } break;
-        case Opcode::UnboxF64: {
-            JSValue operand = takeJSValue(args[0]);
-            assert(JS_VALUE_GET_NORM_TAG(operand) == JS_TAG_FLOAT64 && "UnboxF64 requires value with runtime tag Float64");
-            double payload = JS_VALUE_GET_FLOAT64(operand);
-            JS_FreeValue(ctx, operand);
-            res.emplace_back(RawValue{ payload });
-        } break;
-        case Opcode::BoxI32: {
-            int32_t payload = args[0].getI32();
-            res.emplace_back(Value(JS_NewInt32(ctx, payload)));
-        } break;
-        case Opcode::BoxF64: {
-            double payload = args[0].getF64();
-            res.emplace_back(Value(__JS_NewFloat64(ctx, payload)));
-        } break;
-        case Opcode::AddI32: {
-            int32_t lhs = args[0].getI32();
-            int32_t rhs = args[1].getI32();
-            int64_t r64 = static_cast<int64_t>(lhs) + static_cast<int64_t>(rhs);
-            int32_t result = static_cast<int32_t>(r64);
-            res.emplace_back(RawValue{ result });
-            res.emplace_back(RawValue{ result != r64 });
-        } break;
-        case Opcode::SubI32: {
-            int32_t lhs = args[0].getI32();
-            int32_t rhs = args[1].getI32();
-            int64_t r64 = static_cast<int64_t>(lhs) - static_cast<int64_t>(rhs);
-            int32_t result = static_cast<int32_t>(r64);
-            res.emplace_back(RawValue{ result });
-            res.emplace_back(RawValue{ result != r64 });
-        } break;
-        case Opcode::MulI32: {
-            int32_t lhs = args[0].getI32();
-            int32_t rhs = args[1].getI32();
-            int64_t r64 = static_cast<int64_t>(lhs) * static_cast<int64_t>(rhs);
-            int32_t result = static_cast<int32_t>(r64);
-            res.emplace_back(RawValue{ result });
-            res.emplace_back(RawValue{ result != r64 || (r64 == 0 && (lhs | rhs) < 0) });
-        } break;
-        case Opcode::AddF64: {
-            double lhs = args[0].getF64();
-            double rhs = args[1].getF64();
-            res.emplace_back(RawValue{ lhs + rhs });
-        } break;
-        case Opcode::SubF64: {
-            double lhs = args[0].getF64();
-            double rhs = args[1].getF64();
-            res.emplace_back(RawValue{ lhs - rhs });
-        } break;
-        case Opcode::MulF64: {
-            double lhs = args[0].getF64();
-            double rhs = args[1].getF64();
-            res.emplace_back(RawValue{ lhs * rhs });
-        } break;
-        case Opcode::I32ToF64: {
-            int32_t payload = args[0].getI32();
-            res.emplace_back(RawValue{ static_cast<double>(payload) });
-        } break;
-        case Opcode::Add:
-        case Opcode::Sub:
-        case Opcode::Mul:
-        {
-            const Function* body = opcodeBody(op.op);
-            assert(body);
-            f.state = RunState::Suspended;
-            return ExecResult{ Calls{ Callee{ body }, Operands{ std::move(args) } } };
-        }
+    if (const Function* body = opcodeBody(op.op)) {
+        f.state = RunState::Suspended;
+        return ExecResult{ Calls{ Callee{ body }, Operands{ std::move(args) } } };
     }
 
-    freeOperands(ctx, args);
+    std::vector<RegContent> res;
+    auto handler = primitiveHandler<PrimitiveBackend>(op.op);
+    if (!handler) {
+        freeOperands(f.ctx, args);
+        throw IRGenError("No CFG body or interpreter primitive for '" + std::string(opInfo(op.op).name) + "'");
+    }
+    if (auto pause = handler(f, op, args, res)) {
+        return pause;
+    }
+
+    freeOperands(f.ctx, args);
     for (size_t i = 0; i < op.res.size(); i++) {
         f.setReg(op.res[i], std::move(res[i]));
     }
@@ -1294,12 +1383,12 @@ struct Interp {
     }
 
     void pushCallee(Calls& call) {
-        if (const Function* const* body = std::get_if<const Function*>(&call.callee)) {
+        if (auto* body = std::get_if<const Function*>(&call.callee)) {
             pushBodyFrame(**body, call.args.take());
             return;
         }
 
-        const Closure& closure = std::get<Closure>(call.callee);
+        const auto& closure = std::get<Closure>(call.callee);
         std::vector<RegContent> operands = call.args.take();
         std::vector<Value> argValues;
         argValues.reserve(operands.size());

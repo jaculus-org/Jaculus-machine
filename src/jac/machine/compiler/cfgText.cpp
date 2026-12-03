@@ -1095,11 +1095,8 @@ ConstValue decodeConstant(const InstructionNode& instruction, const PoolIndices&
 }
 
 Opcode decodeOpcode(const std::string& name) {
-    for (size_t i = 0; i < OPCODE_COUNT; ++i) {
-        const auto op = static_cast<Opcode>(i);
-        if (opInfo(op).name == name) {
-            return op;
-        }
+    if (auto op = findOpcode(name)) {
+        return *op;
     }
     throw IRGenError("Unknown CFG opcode '" + name + "'");
 }

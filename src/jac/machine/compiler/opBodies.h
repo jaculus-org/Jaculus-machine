@@ -7,8 +7,10 @@
 namespace jac::cfg {
 
 
-// Returns implementation using simpler opcodes or nullptr if no implementation is available.
+// Returns the cached CFG body, or nullptr.
 const Function* opcodeBody(Opcode opcode);
+
+Function parseOpcodeBody(Opcode opcode, std::string_view source);
 
 
 }  // namespace jac::cfg

@@ -1,0 +1,13 @@
+// Generated from opBodies/*.jc by CMake.
+struct BodySources {
+    static constexpr std::optional<std::string_view> None{};
+@JAC_CFG_OP_BODIES@
+};
+
+
+static constexpr auto opcodeSources = std::to_array<std::pair<Opcode, std::optional<std::string_view>>>({
+#define JAC_CFG_OP(name, args, results, body, primitive) \
+    {Opcode::name, BodySources::body},
+#include "jac/machine/compiler/instructions.def"
+#undef JAC_CFG_OP
+});

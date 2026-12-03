@@ -12,12 +12,23 @@ set(JAC_MACHINE_SRC
     "jac/machine/compiler/cfgText.cpp"
 )
 
+set(JAC_CFG_OP_BODIES "")
+file(GLOB body_paths CONFIGURE_DEPENDS "${CMAKE_CURRENT_SOURCE_DIR}/jac/machine/compiler/opBodies/*.jc")
+foreach(body_path IN LISTS body_paths)
+    get_filename_component(body_key "${body_path}" NAME_WE)
+    set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS "${body_path}")
+    file(READ "${body_path}" body)
+    string(APPEND JAC_CFG_OP_BODIES "static constexpr std::string_view ${body_key} = R\"JAC_CFG(${body})JAC_CFG\";\n")
+endforeach()
+configure_file(jac/machine/compiler/opBodiesData.h.in opBodiesData.h @ONLY)
+
 
 if(ESP_PLATFORM)
     idf_component_register(
         SRCS ${JAC_MACHINE_SRC}
         INCLUDE_DIRS .
     )
+    target_include_directories(${COMPONENT_LIB} PRIVATE "${CMAKE_CURRENT_BINARY_DIR}")
 
     set(QUICKJS_ENABLE_BIGNUM_EXT ${CONFIG_QUICKJS_ENABLE_BIGNUM_EXT})
 
@@ -42,6 +53,7 @@ if(ESP_PLATFORM)
 else()
 
     add_library(jac-machine STATIC ${JAC_MACHINE_SRC})
+    target_include_directories(jac-machine PRIVATE "${CMAKE_CURRENT_BINARY_DIR}")
     target_include_directories(jac-machine PUBLIC .)
     set_target_properties(jac-machine PROPERTIES LINKER_LANGUAGE CXX)
     target_link_libraries(jac-machine PUBLIC quickjs)

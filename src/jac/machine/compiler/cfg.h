@@ -18,6 +18,7 @@
 #include <algorithm>
 
 #include "opInfo.h"
+#include "wellKnownSymbols.h"
 
 
 namespace jac::cfg {
@@ -270,7 +271,7 @@ struct ConstInit {
     Reg reg;
     std::variant<
         int32_t, double, bool, std::string, PoolConst,
-        RawI32Const, RawF64Const, RawBoolConst, EnumValue
+        RawI32Const, RawF64Const, RawBoolConst, EnumValue, WellKnownSymbol
     > value;
 };
 

@@ -893,6 +893,10 @@ InstructionNode encodeInstruction(const Instruction& instruction, auto define, a
                 type = "enum." + std::string(enumInfo(constant.domain).name);
                 return { std::string(enumMemberName(constant)) };
             }
+            else if constexpr (std::is_same_v<T, WellKnownSymbol>) {
+                type = "js.symbol";
+                return { std::string(wellKnownSymbolName(constant)) };
+            }
             else if constexpr (std::is_same_v<T, RawI32Const>) {
                 type = "raw.i32";
                 return { constant.v };
@@ -1084,6 +1088,13 @@ ConstValue decodeConstant(const InstructionNode& instruction, const PoolIndices&
     }
     if (type == "js.string") {
         return requireType<std::string>(*value, "value");
+    }
+    if (type == "js.symbol") {
+        const auto name = requireType<std::string>(*value, "value");
+        if (const auto symbol = findWellKnownSymbol(name)) {
+            return *symbol;
+        }
+        throw IRGenError("Unknown CFG well-known symbol '" + name + "'");
     }
     if (type == "pool") {
         return PoolConst{ lookup(pool, requireType<PoolConstId>(*value, "value").name, "pool constant") };

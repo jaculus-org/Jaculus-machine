@@ -2,6 +2,7 @@
 
 #include "jac/machine/compiler/bcWriter.h"
 #include "jac/machine/compiler/qjsBcOpcodes.h"
+#include "jac/machine/compiler/qjsAtoms.h"
 #include "jac/machine/compiler/cfg.h"
 #include "jac/machine/compiler/opcode.h"
 
@@ -764,6 +765,10 @@ std::unique_ptr<FunctionBytecode> emitFunction(BytecodeRoot& root, const cfg::Fu
                     else if (std::get_if<std::string>(&const_->value)) {
                         writeByte(bc.bytecode, OP_push_atom_value);
                         writeInt<4>(bc.bytecode, root.addAtom(std::get<std::string>(const_->value)));
+                    }
+                    else if (const auto* symbol = std::get_if<cfg::WellKnownSymbol>(&const_->value)) {
+                        writeByte(bc.bytecode, OP_push_atom_value);
+                        writeInt<4>(bc.bytecode, quickjs_atoms::wellKnownSymbolAtom(*symbol));
                     }
                     else if (std::get_if<bool>(&const_->value)) {
                         writeByte(bc.bytecode, std::get<bool>(const_->value) ? OP_push_true : OP_push_false);

@@ -20,6 +20,7 @@
 #include <quickjs.h>
 
 #include <jac/machine/compiler/quickjsOps.h>
+#include <jac/machine/compiler/qjsAtoms.h>
 #include <jac/machine/compiler/cfg.h>
 #include <jac/machine/compiler/opBodies.h>
 #include <jac/machine/compiler/opBindings.h>
@@ -498,7 +499,10 @@ inline void evalConstInit(Frame& f, const ConstInit& init) {
         [](RawBoolConst value) -> RegContent { return RegContent{ RawValue{ value.v } }; },
         [](EnumValue value) -> RegContent {
             return RegContent{ RawValue{ value } };
-        }
+        },
+        [&](WellKnownSymbol symbol) -> RegContent {
+            return RegContent{ Value(JS_AtomToValue(ctx, quickjs_atoms::wellKnownSymbolAtom(symbol))) };
+        },
     }, init.value);
     f.setReg(init.reg, std::move(content));
 }

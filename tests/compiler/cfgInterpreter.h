@@ -551,25 +551,6 @@ struct PrimitiveBackend {
         return std::nullopt;
     }
 
-    static std::optional<ExecResult> UnPlus(Frame& f, const Operation& op, std::vector<RegContent>& args, std::vector<RegContent>& res) {
-        int32_t exception = 0;
-        JSValue operand = args[0].takeJSValue(f.ctx);
-        JSValue num = quickjs_ops::toNumber(f.ctx, operand, &exception);
-        JS_FreeValue(f.ctx, operand);
-        if (exception) {
-            JSValue exc = JS_GetException(f.ctx);
-            res.emplace_back(Value(JS_UNDEFINED));
-            res.emplace_back(Value(exc));
-            res.emplace_back(RawValue{ true });
-        }
-        else {
-            res.emplace_back(Value(num));
-            res.emplace_back(Value(JS_UNDEFINED));
-            res.emplace_back(RawValue{ false });
-        }
-        return std::nullopt;
-    }
-
     static std::optional<ExecResult> UnMinus(Frame& f, const Operation& op, std::vector<RegContent>& args, std::vector<RegContent>& res) {
         int32_t exception = 0;
         JSValue operand = args[0].takeJSValue(f.ctx);
@@ -1097,7 +1078,7 @@ struct PrimitiveBackend {
         JSValue rhs = args[1].takeJSValue(f.ctx);
         assert((JS_IsString(lhs) || JS_IsString(rhs)) && "StringConcat requires a string operand");
         int32_t exception = 0;
-        JSValue result = quickjs_ops::add(f.ctx, lhs, rhs, &exception);
+        JSValue result = quickjs_ops::stringConcat(f.ctx, lhs, rhs, &exception);
         JS_FreeValue(f.ctx, lhs);
         JS_FreeValue(f.ctx, rhs);
         if (exception) {
@@ -1113,28 +1094,46 @@ struct PrimitiveBackend {
         return std::nullopt;
     }
 
-    static std::optional<ExecResult> ArithmeticSlow(Frame& f, const Operation& op, std::vector<RegContent>& args, std::vector<RegContent>& res) {
+    static std::optional<ExecResult> StringToNumber(Frame& f, const Operation& op, std::vector<RegContent>& args, std::vector<RegContent>& res) {
+        JSValue input = args[0].takeJSValue(f.ctx);
+        assert(JS_IsString(input) && "StringToNumber requires a string");
+        double number;
+        int failed = JS_ToFloat64(f.ctx, &number, input);
+        JS_FreeValue(f.ctx, input);
+        if (failed) {
+            res.emplace_back(Value(JS_UNDEFINED));
+            res.emplace_back(Value(JS_GetException(f.ctx)));
+            res.emplace_back(RawValue{ true });
+        }
+        else {
+            res.emplace_back(Value(JS_NewFloat64(f.ctx, number)));
+            res.emplace_back(Value(JS_UNDEFINED));
+            res.emplace_back(RawValue{ false });
+        }
+        return std::nullopt;
+    }
+
+    static std::optional<ExecResult> BigIntArithmetic(Frame& f, const Operation& op, std::vector<RegContent>& args, std::vector<RegContent>& res) {
         JSValue lhs = args[0].takeJSValue(f.ctx);
         JSValue rhs = args[1].takeJSValue(f.ctx);
-        int32_t exception = 0;
-        JSValue result = JS_UNDEFINED;
+        assert(JS_IsBigInt(f.ctx, lhs) && JS_IsBigInt(f.ctx, rhs) && "BigInt arithmetic requires BigInt operands");
+        std::string_view source;
         switch (op.op) {
-            case Opcode::AddSlow:
-                result = quickjs_ops::add(f.ctx, lhs, rhs, &exception);
-                break;
-            case Opcode::SubSlow:
-                result = quickjs_ops::sub(f.ctx, lhs, rhs, &exception);
-                break;
-            case Opcode::MulSlow:
-                result = quickjs_ops::mul(f.ctx, lhs, rhs, &exception);
-                break;
-            default:
-                assert(false);
-                break;
+            case Opcode::BigIntAdd: source = "(a, b) => a + b"; break;
+            case Opcode::BigIntSub: source = "(a, b) => a - b"; break;
+            case Opcode::BigIntMul: source = "(a, b) => a * b"; break;
+            default: std::abort();
+        }
+        JSValue function = JS_Eval(f.ctx, source.data(), source.size(), "<bigint_arithmetic>", JS_EVAL_TYPE_GLOBAL);
+        JSValue result = function;
+        if (!JS_IsException(function)) {
+            JSValue operands[] = { lhs, rhs };
+            result = JS_Call(f.ctx, function, JS_UNDEFINED, 2, operands);
+            JS_FreeValue(f.ctx, function);
         }
         JS_FreeValue(f.ctx, lhs);
         JS_FreeValue(f.ctx, rhs);
-        if (exception) {
+        if (JS_IsException(result)) {
             res.emplace_back(Value(JS_UNDEFINED));
             res.emplace_back(Value(JS_GetException(f.ctx)));
             res.emplace_back(RawValue{ true });

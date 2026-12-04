@@ -4,6 +4,22 @@ tests:
   - local/basic/pass.js
   - local/basic/cfg-to-primitive.js
   - local/basic/cfg-to-primitive-fallback.js
+  - local/basic/cfg-to-number.js
+  - local/basic/cfg-to-numeric.js
+  - local/basic/cfg-add-numeric.js
+  - local/negative/cfg-add-mixed.js
+  - local/negative/cfg-add-mixed-reverse.js
+  - local/negative/cfg-add-symbol-right-conversion.js
+  - local/negative/cfg-to-number-bigint.js
+  - local/negative/cfg-to-number-symbol.js
+  - local/negative/cfg-to-numeric-mul-left-throws.js
+  - local/negative/cfg-to-numeric-mul-mixed.js
+  - local/negative/cfg-to-numeric-mul-right-throws.js
+  - local/negative/cfg-to-numeric-mul-symbol.js
+  - local/negative/cfg-to-numeric-sub-left-throws.js
+  - local/negative/cfg-to-numeric-sub-mixed.js
+  - local/negative/cfg-to-numeric-sub-right-throws.js
+  - local/negative/cfg-to-numeric-sub-symbol.js
   - local/negative/cfg-to-primitive-exotic-call-throws.js
   - local/negative/cfg-to-primitive-exotic-getter-throws.js
   - local/negative/cfg-to-primitive-exotic-object-result.js

@@ -1,5 +1,52 @@
 cfg @AddBody [argCount=2, async=!false, closureCount=0] {
     block ^entry(%r0, %r1) {
+        %hint <- const [type="enum.PreferredType", value="Default"];
+        (%r2, %r3, %r4) <- ToPrimitive %r0, %hint;
+        (%r5, %r6) <- Dup %r4;
+    } if (%r5)(^lhsException, ^lhsPrimitiveSuccess)(%r2, %r1, %r3, %r6);
+    block ^lhsException(%r0, %r1, %r2, %r3) {
+        Kill %r1;
+    } exit(%r0, %r2, %r3);
+    block ^lhsPrimitiveSuccess(%r0, %r1, %r2, %r3) {
+        Kill %r2;
+        Kill %r3;
+        %hint <- const [type="enum.PreferredType", value="Default"];
+        (%r4, %r5, %r6) <- ToPrimitive %r1, %hint;
+        (%r7, %r8) <- Dup %r6;
+    } if (%r7)(^rhsException, ^rhsPrimitiveSuccess)(%r0, %r4, %r5, %r8);
+    block ^rhsException(%r0, %r1, %r2, %r3) {
+        Kill %r0;
+    } exit(%r1, %r2, %r3);
+    block ^rhsPrimitiveSuccess(%r0, %r1, %r2, %r3) {
+        Kill %r2;
+        Kill %r3;
+        (%r4, %r5) <- GetTag %r0;
+        %r6 <- const [type="enum.Tag", value="String"];
+        %r7 <- EnumEq %r5, %r6;
+    } if (%r7)(^stringConcatCase, ^rhsStringDispatch)(%r4, %r1);
+    block ^rhsStringDispatch(%r0, %r1) {
+        (%r2, %r3) <- GetTag %r1;
+        %r4 <- const [type="enum.Tag", value="String"];
+        %r5 <- EnumEq %r3, %r4;
+    } if (%r5)(^stringConcatCase, ^numericConversion)(%r0, %r2);
+    block ^stringConcatCase(%r0, %r1) {
+        (%r2, %r3, %r4) <- StringConcat %r0, %r1;
+    } exit(%r2, %r3, %r4);
+    block ^numericConversion(%lhs, %rhs) {
+        (%left, %exception, %failed) <- ToNumeric %lhs;
+        (%failed1, %failed2) <- Dup %failed;
+    } if (%failed1)(^lhsException, ^leftNumeric)(%left, %rhs, %exception, %failed2);
+    block ^leftNumeric(%left, %rhs, %exception, %failed) {
+        Kill %exception;
+        Kill %failed;
+        (%right, %error, %failure) <- ToNumeric %rhs;
+        (%failure1, %failure2) <- Dup %failure;
+    } if (%failure1)(^rhsException, ^numeric)(%left, %right, %error, %failure2);
+    block ^numeric(%left, %right, %exception, %failed) {
+        Kill %exception;
+        Kill %failed;
+    } jump ^numberDispatch(%left, %right);
+    block ^numberDispatch(%r0, %r1) {
         (%r2, %r3) <- GetTag %r0;
         %r4 <- const [type="enum.Tag", value="Int"];
         %r5 <- EnumEq %r3, %r4;
@@ -13,12 +60,12 @@ cfg @AddBody [argCount=2, async=!false, closureCount=0] {
         (%r2, %r3) <- GetTag %r1;
         %r4 <- const [type="enum.Tag", value="Float64"];
         %r5 <- EnumEq %r3, %r4;
-    } if (%r5)(^intFloatCase, ^slowCase)(%r0, %r2);
+    } if (%r5)(^intFloatCase, ^bigIntDispatch)(%r0, %r2);
     block ^lhsFloatDispatch(%r0, %r1) {
         (%r2, %r3) <- GetTag %r0;
         %r4 <- const [type="enum.Tag", value="Float64"];
         %r5 <- EnumEq %r3, %r4;
-    } if (%r5)(^lhsFloatRhsIntDispatch, ^slowCase)(%r2, %r1);
+    } if (%r5)(^lhsFloatRhsIntDispatch, ^bigIntDispatch)(%r2, %r1);
     block ^lhsFloatRhsIntDispatch(%r0, %r1) {
         (%r2, %r3) <- GetTag %r1;
         %r4 <- const [type="enum.Tag", value="Int"];
@@ -28,7 +75,7 @@ cfg @AddBody [argCount=2, async=!false, closureCount=0] {
         (%r2, %r3) <- GetTag %r1;
         %r4 <- const [type="enum.Tag", value="Float64"];
         %r5 <- EnumEq %r3, %r4;
-    } if (%r5)(^floatCase, ^slowCase)(%r0, %r2);
+    } if (%r5)(^floatCase, ^bigIntDispatch)(%r0, %r2);
     block ^intCase(%r0, %r1) {
         %r2 <- UnboxI32 %r0;
         %r3 <- UnboxI32 %r1;
@@ -78,40 +125,21 @@ cfg @AddBody [argCount=2, async=!false, closureCount=0] {
         %r7 <- CreateUndefined;
         %r8 <- const [type="raw.bool", value=!false];
     } exit(%r6, %r7, %r8);
-    block ^slowCase(%r0, %r1) {
-        %hint <- const [type="enum.PreferredType", value="Default"];
-        (%r2, %r3, %r4) <- ToPrimitive %r0, %hint;
-        (%r5, %r6) <- Dup %r4;
-    } if (%r5)(^lhsPrimitiveException, ^lhsPrimitiveSuccess)(%r2, %r1, %r3, %r6);
-    block ^lhsPrimitiveException(%r0, %r1, %r2, %r3) {
-        Kill %r1;
-    } exit(%r0, %r2, %r3);
-    block ^lhsPrimitiveSuccess(%r0, %r1, %r2, %r3) {
-        Kill %r2;
-        Kill %r3;
-        %hint <- const [type="enum.PreferredType", value="Default"];
-        (%r4, %r5, %r6) <- ToPrimitive %r1, %hint;
-        (%r7, %r8) <- Dup %r6;
-    } if (%r7)(^rhsPrimitiveException, ^rhsPrimitiveSuccess)(%r0, %r4, %r5, %r8);
-    block ^rhsPrimitiveException(%r0, %r1, %r2, %r3) {
-        Kill %r0;
-    } exit(%r1, %r2, %r3);
-    block ^rhsPrimitiveSuccess(%r0, %r1, %r2, %r3) {
-        Kill %r2;
-        Kill %r3;
-        (%r4, %r5) <- GetTag %r0;
-        %r6 <- const [type="enum.Tag", value="String"];
-        %r7 <- EnumEq %r5, %r6;
-    } if (%r7)(^stringConcatCase, ^rhsStringDispatch)(%r4, %r1);
-    block ^rhsStringDispatch(%r0, %r1) {
-        (%r2, %r3) <- GetTag %r1;
-        %r4 <- const [type="enum.Tag", value="String"];
-        %r5 <- EnumEq %r3, %r4;
-    } if (%r5)(^stringConcatCase, ^addSlowCase)(%r0, %r2);
-    block ^stringConcatCase(%r0, %r1) {
-        (%r2, %r3, %r4) <- StringConcat %r0, %r1;
-    } exit(%r2, %r3, %r4);
-    block ^addSlowCase(%r0, %r1) {
-        (%r2, %r3, %r4) <- AddSlow %r0, %r1;
-    } exit(%r2, %r3, %r4);
+    block ^bigIntDispatch(%lhs, %rhs) {
+        (%left, %leftTag) <- GetTag %lhs;
+        (%right, %rightTag) <- GetTag %rhs;
+        %sameType <- EnumEq %leftTag, %rightTag;
+    } if (%sameType)(^bigInt, ^typeError)(%left, %right);
+    block ^bigInt(%lhs, %rhs) {
+        (%value, %exception, %failed) <- BigIntAdd %lhs, %rhs;
+    } exit(%value, %exception, %failed);
+    block ^typeError(%lhs, %rhs) {
+        Kill %lhs;
+        Kill %rhs;
+        %kind <- const [type="enum.ErrorKind", value="TypeError"];
+        %message <- const [type="js.string", value="Cannot mix BigInt and Number"];
+        %exception <- CreateError %kind, %message;
+        %value <- CreateUndefined;
+        %failed <- const [type="raw.bool", value=!true];
+    } exit(%value, %exception, %failed);
 }

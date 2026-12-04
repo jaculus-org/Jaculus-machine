@@ -1,0 +1,19 @@
+cfg @ToNumericBody [argCount=1, async=!false, closureCount=0] {
+    block ^entry(%input) {
+        %hint <- const [type="enum.PreferredType", value="Number"];
+        (%value, %exception, %failed) <- ToPrimitive %input, %hint;
+        (%failed1, %failed2) <- Dup %failed;
+    } if (%failed1)(^return, ^primitive)(%value, %exception, %failed2);
+    block ^primitive(%input, %exception, %failed) {
+        (%value, %tag) <- GetTag %input;
+        %bigint <- const [type="enum.Tag", value="BigInt"];
+        %isBigInt <- EnumEq %tag, %bigint;
+    } if (%isBigInt)(^return, ^number)(%value, %exception, %failed);
+    block ^number(%value, %exception, %failed) {
+        Kill %exception;
+        Kill %failed;
+        (%result, %error, %failure) <- ToNumber %value;
+    } exit(%result, %error, %failure);
+    block ^return(%value, %exception, %failed) {
+    } exit(%value, %exception, %failed);
+}

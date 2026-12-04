@@ -6,3 +6,5 @@ JAC_CFG_OP(Mul,              2,        3, Mul,  None)              // a a -> a, 
 JAC_CFG_OP(ToPrimitive,      2,        3, ToPrimitive, None)       // v hint -> v, ex, ex?
 JAC_CFG_OP(OrdinaryToPrimitive, 2,     3, OrdinaryToPrimitive, None) // object hint -> primitive, ex, ex?
 JAC_CFG_OP(GetMethod,        2,        3, GetMethod, None)         // v propertyKey -> callable|undefined, ex, ex?
+JAC_CFG_OP(ToNumber,         1,        3, ToNumber, None)          // v -> number, ex, ex?
+JAC_CFG_OP(ToNumeric,        1,        3, ToNumeric, None)         // v -> number|bigint, ex, ex?

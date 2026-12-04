@@ -65,7 +65,7 @@ const std::unordered_map<ast::Assignment::Op, Opcode> arithAssignmentOps = {
 const std::unordered_map<ast::UnaryExpression::Op, Opcode> unaryOps = {
     { ast::UnaryExpression::Op::LogNot, Opcode::BoolNot },
     { ast::UnaryExpression::Op::BitNot, Opcode::BitNot },
-    { ast::UnaryExpression::Op::Plus, Opcode::UnPlus },
+    { ast::UnaryExpression::Op::Plus, Opcode::ToNumber },
     { ast::UnaryExpression::Op::Minus, Opcode::UnMinus },
     { ast::UnaryExpression::Op::Await, Opcode::Await },
     // "typeof",

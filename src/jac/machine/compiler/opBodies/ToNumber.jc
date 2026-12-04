@@ -1,0 +1,85 @@
+cfg @ToNumberBody [argCount=1, async=!false, closureCount=0] {
+    block ^entry(%input) {
+        (%value, %tag) <- GetTag %input;
+        %expected <- const [type="enum.Tag", value="Int"];
+        %matches <- EnumEq %tag, %expected;
+    } if (%matches)(^success, ^float)(%value);
+    block ^float(%input) {
+        (%value, %tag) <- GetTag %input;
+        %expected <- const [type="enum.Tag", value="Float64"];
+        %matches <- EnumEq %tag, %expected;
+    } if (%matches)(^success, ^symbol)(%value);
+    block ^symbol(%input) {
+        (%value, %tag) <- GetTag %input;
+        %expected <- const [type="enum.Tag", value="Symbol"];
+        %matches <- EnumEq %tag, %expected;
+    } if (%matches)(^typeError, ^bigint)(%value);
+    block ^bigint(%input) {
+        (%value, %tag) <- GetTag %input;
+        %expected <- const [type="enum.Tag", value="BigInt"];
+        %matches <- EnumEq %tag, %expected;
+    } if (%matches)(^typeError, ^undefined)(%value);
+    block ^undefined(%input) {
+        (%value, %tag) <- GetTag %input;
+        %expected <- const [type="enum.Tag", value="Undefined"];
+        %matches <- EnumEq %tag, %expected;
+    } if (%matches)(^nan, ^null)(%value);
+    block ^null(%input) {
+        (%value, %tag) <- GetTag %input;
+        %expected <- const [type="enum.Tag", value="Null"];
+        %matches <- EnumEq %tag, %expected;
+    } if (%matches)(^zero, ^bool)(%value);
+    block ^bool(%input) {
+        (%value, %tag) <- GetTag %input;
+        %expected <- const [type="enum.Tag", value="Bool"];
+        %matches <- EnumEq %tag, %expected;
+    } if (%matches)(^boolean, ^string)(%value);
+    block ^string(%input) {
+        (%value, %tag) <- GetTag %input;
+        %expected <- const [type="enum.Tag", value="String"];
+        %matches <- EnumEq %tag, %expected;
+    } if (%matches)(^parseString, ^object)(%value);
+    block ^nan(%input) {
+        Kill %input;
+        %value <- const [type="js.f64", value=+nan];
+    } jump ^success(%value);
+    block ^zero(%input) {
+        Kill %input;
+        %value <- const [type="js.i32", value=0];
+    } jump ^success(%value);
+    block ^boolean(%input) {
+    } if (%input)(^true, ^false)();
+    block ^true() {
+        %value <- const [type="js.i32", value=1];
+    } jump ^success(%value);
+    block ^false() {
+        %value <- const [type="js.i32", value=0];
+    } jump ^success(%value);
+    block ^parseString(%input) {
+        (%value, %exception, %failed) <- StringToNumber %input;
+    } exit(%value, %exception, %failed);
+    block ^object(%input) {
+        %hint <- const [type="enum.PreferredType", value="Number"];
+        (%value, %exception, %failed) <- ToPrimitive %input, %hint;
+        (%failed1, %failed2) <- Dup %failed;
+    } if (%failed1)(^exception, ^primitive)(%value, %exception, %failed2);
+    block ^exception(%value, %exception, %failed) {
+    } exit(%value, %exception, %failed);
+    block ^primitive(%value, %exception, %failed) {
+        Kill %exception;
+        Kill %failed;
+        (%result, %error, %failure) <- ToNumber %value;
+    } exit(%result, %error, %failure);
+    block ^success(%value) {
+        %exception <- CreateUndefined;
+        %failed <- const [type="raw.bool", value=!false];
+    } exit(%value, %exception, %failed);
+    block ^typeError(%input) {
+        Kill %input;
+        %kind <- const [type="enum.ErrorKind", value="TypeError"];
+        %message <- const [type="js.string", value="Cannot convert Symbol or BigInt to Number"];
+        %exception <- CreateError %kind, %message;
+        %value <- CreateUndefined;
+        %failed <- const [type="raw.bool", value=!true];
+    } exit(%value, %exception, %failed);
+}

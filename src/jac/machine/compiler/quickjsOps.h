@@ -44,38 +44,23 @@ inline JSValue toNumber(JSContext* ctx, JSValue val, int32_t* exceptionFlag) {
 
 
 
-inline JSValue add(JSContext* ctx, JSValue op1, JSValue op2, int32_t* exceptionFlag) {
-    JSValue res;
-
-    if (JS_VALUE_IS_BOTH_INT(op1, op2)) {
-        int64_t r;
-        r = (int64_t)JS_VALUE_GET_INT(op1) + JS_VALUE_GET_INT(op2);
-        if ((int)r != r)
-            goto add_slow;
-        res = JS_NewInt32(ctx, r);
-    } else if (isBothNumeric(op1, op2)) {
-        res = __JS_NewFloat64(ctx, getDouble(op1) +
-                                    getDouble(op2));
-    } else {
-    add_slow:
-        constexpr std::string_view code("(a, b) => a + b");
-
-        JSValue args[2] = { op1, op2 };
-        JSValue fn = JS_Eval(ctx, code.data(), code.size(), "<builtin_add>", JS_EVAL_TYPE_GLOBAL);
-        res = JS_Call(ctx, fn, JS_UNDEFINED, 2, args);
-        JS_FreeValue(ctx, fn);
-        if (JS_IsException(res)) {
-            *exceptionFlag = 1;
-        }
+inline JSValue stringConcat(JSContext* ctx, JSValue lhs, JSValue rhs, int32_t* exceptionFlag) {
+    constexpr std::string_view code("(a, b) => a + b");
+    JSValue args[] = { lhs, rhs };
+    JSValue function = JS_Eval(ctx, code.data(), code.size(), "<builtin_stringConcat>", JS_EVAL_TYPE_GLOBAL);
+    JSValue result = function;
+    if (!JS_IsException(function)) {
+        result = JS_Call(ctx, function, JS_UNDEFINED, 2, args);
+        JS_FreeValue(ctx, function);
     }
-
-    return res;
+    if (JS_IsException(result)) {
+        *exceptionFlag = 1;
+    }
+    return result;
 }
 
 
 enum class ArithOpcode {
-    Sub,
-    Mul,
     Div,
     Mod
 };
@@ -90,12 +75,6 @@ static void js_binary_arith_slow(JSContext *ctx, JSValue op1, JSValue op2, JSVal
         goto exception;
     }
     switch(op) {
-    case ArithOpcode::Sub:
-        r = d1 - d2;
-        break;
-    case ArithOpcode::Mul:
-        r = d1 * d2;
-        break;
     case ArithOpcode::Div:
         r = d1 / d2;
         break;
@@ -112,55 +91,6 @@ static void js_binary_arith_slow(JSContext *ctx, JSValue op1, JSValue op2, JSVal
     *res = JS_EXCEPTION;
 }
 
-
-inline JSValue sub(JSContext* ctx, JSValue op1, JSValue op2, int32_t* exceptionFlag) {
-    JSValue res;
-
-    if (JS_VALUE_IS_BOTH_INT(op1, op2)) {
-        int64_t r;
-        r = (int64_t)JS_VALUE_GET_INT(op1) - JS_VALUE_GET_INT(op2);
-        if ((int)r != r)
-            goto binary_arith_slow;
-        res = JS_NewInt32(ctx, r);
-    } else if (JS_VALUE_IS_BOTH_FLOAT(op1, op2)) {
-        res = __JS_NewFloat64(ctx, JS_VALUE_GET_FLOAT64(op1) -
-                                   JS_VALUE_GET_FLOAT64(op2));
-    } else {
-    binary_arith_slow:
-        js_binary_arith_slow(ctx, op1, op2, &res, ArithOpcode::Sub, exceptionFlag);
-    }
-    return res;
-}
-
-inline JSValue mul(JSContext* ctx, JSValue op1, JSValue op2, int32_t* exceptionFlag) {
-    JSValue res;
-
-    double d;
-    if (JS_VALUE_IS_BOTH_INT(op1, op2)) {
-        int32_t v1, v2;
-        int64_t r;
-        v1 = JS_VALUE_GET_INT(op1);
-        v2 = JS_VALUE_GET_INT(op2);
-        r = (int64_t)v1 * v2;
-        if ((int)r != r) {
-            d = (double)r;
-            goto mul_fp_res;
-        }
-        /* need to test zero case for -0 result */
-        if (r == 0 && (v1 | v2) < 0) {
-            d = -0.0;
-            goto mul_fp_res;
-        }
-        res = JS_NewInt32(ctx, r);
-    } else if (JS_VALUE_IS_BOTH_FLOAT(op1, op2)) {
-        d = JS_VALUE_GET_FLOAT64(op1) * JS_VALUE_GET_FLOAT64(op2);
-    mul_fp_res:
-        res = __JS_NewFloat64(ctx, d);
-    } else {
-        js_binary_arith_slow(ctx, op1, op2, &res, ArithOpcode::Mul, exceptionFlag);
-    }
-    return res;
-}
 
 inline JSValue div(JSContext* ctx, JSValue op1, JSValue op2, int32_t* exceptionFlag) {
     JSValue res;

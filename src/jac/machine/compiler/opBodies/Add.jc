@@ -29,9 +29,21 @@ cfg @AddBody [argCount=2, async=!false, closureCount=0] {
         %r4 <- const [type="enum.Tag", value="String"];
         %r5 <- EnumEq %r3, %r4;
     } if (%r5)(^stringConcatCase, ^numericConversion)(%r0, %r2);
-    block ^stringConcatCase(%r0, %r1) {
-        (%r2, %r3, %r4) <- StringConcat %r0, %r1;
-    } exit(%r2, %r3, %r4);
+    block ^stringConcatCase(%lhs, %rhs) {
+        (%left, %exception, %failed) <- ToString %lhs;
+        (%failed1, %failed2) <- Dup %failed;
+    } if (%failed1)(^lhsException, ^leftString)(%left, %rhs, %exception, %failed2);
+    block ^leftString(%left, %rhs, %exception, %failed) {
+        Kill %exception;
+        Kill %failed;
+        (%right, %error, %failure) <- ToString %rhs;
+        (%failure1, %failure2) <- Dup %failure;
+    } if (%failure1)(^rhsException, ^concatStrings)(%left, %right, %error, %failure2);
+    block ^concatStrings(%left, %right, %exception, %failed) {
+        Kill %exception;
+        Kill %failed;
+        (%result, %error, %failure) <- StringConcat %left, %right;
+    } exit(%result, %error, %failure);
     block ^numericConversion(%lhs, %rhs) {
         (%left, %exception, %failed) <- ToNumeric %lhs;
         (%failed1, %failed2) <- Dup %failed;

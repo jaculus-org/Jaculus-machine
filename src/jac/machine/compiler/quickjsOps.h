@@ -3,6 +3,7 @@
 #include "quickjs.h"
 
 #include <cmath>
+#include <string>
 #include <string_view>
 
 
@@ -45,14 +46,24 @@ inline JSValue toNumber(JSContext* ctx, JSValue val, int32_t* exceptionFlag) {
 
 
 inline JSValue stringConcat(JSContext* ctx, JSValue lhs, JSValue rhs, int32_t* exceptionFlag) {
-    constexpr std::string_view code("(a, b) => a + b");
-    JSValue args[] = { lhs, rhs };
-    JSValue function = JS_Eval(ctx, code.data(), code.size(), "<builtin_stringConcat>", JS_EVAL_TYPE_GLOBAL);
-    JSValue result = function;
-    if (!JS_IsException(function)) {
-        result = JS_Call(ctx, function, JS_UNDEFINED, 2, args);
-        JS_FreeValue(ctx, function);
+    size_t leftLength;
+    const char* left = JS_ToCStringLen2(ctx, &leftLength, lhs, true);
+    if (!left) {
+        *exceptionFlag = 1;
+        return JS_EXCEPTION;
     }
+    size_t rightLength;
+    const char* right = JS_ToCStringLen2(ctx, &rightLength, rhs, true);
+    if (!right) {
+        JS_FreeCString(ctx, left);
+        *exceptionFlag = 1;
+        return JS_EXCEPTION;
+    }
+    std::string joined(left, leftLength);
+    joined.append(right, rightLength);
+    JS_FreeCString(ctx, left);
+    JS_FreeCString(ctx, right);
+    JSValue result = JS_NewStringLen(ctx, joined.data(), joined.size());
     if (JS_IsException(result)) {
         *exceptionFlag = 1;
     }

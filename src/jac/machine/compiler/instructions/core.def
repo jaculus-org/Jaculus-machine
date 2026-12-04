@@ -37,7 +37,7 @@ JAC_CFG_OP(Await,            1,        3, None, Await)             // awaitable 
 JAC_CFG_OP(MakeClosure,      VARIADIC, 1, None, MakeClosure)       // code slot... -> closure
 JAC_CFG_OP(IsObject,         1,        2, None, IsObject)          // v -> v, rawBool
 JAC_CFG_OP(CreateError,      2,        1, None, CreateError)       // errorKind string -> error
-JAC_CFG_OP(StringConcat,     2,        3, None, StringConcat)      // primitive primitive -> string, ex, ex?
+JAC_CFG_OP(StringConcat,     2,        3, None, StringConcat)      // string string -> string, ex, ex?
 JAC_CFG_OP(GetV,             2,        3, None, GetMember)         // v propertyKey -> v, ex, ex?
 JAC_CFG_OP(Get,              2,        3, None, GetMember)         // object propertyKey -> v, ex, ex?
 JAC_CFG_OP(IsCallable,       1,        2, None, IsCallable)        // v -> v, rawBool
@@ -45,3 +45,5 @@ JAC_CFG_OP(StringToNumber,   1,        3, None, StringToNumber)    // string -> 
 JAC_CFG_OP(BigIntSub,        2,        3, None, BigIntArithmetic)  // bigint bigint -> bigint, ex, ex?
 JAC_CFG_OP(BigIntMul,        2,        3, None, BigIntArithmetic)  // bigint bigint -> bigint, ex, ex?
 JAC_CFG_OP(BigIntAdd,        2,        3, None, BigIntArithmetic)  // bigint bigint -> bigint, ex, ex?
+JAC_CFG_OP(NumberToString,   1,        3, None, NumericToString)   // number -> string, ex, ex?
+JAC_CFG_OP(BigIntToString,   1,        3, None, NumericToString)   // bigint -> string, ex, ex?

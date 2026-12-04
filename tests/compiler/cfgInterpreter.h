@@ -1076,12 +1076,30 @@ struct PrimitiveBackend {
     static std::optional<ExecResult> StringConcat(Frame& f, const Operation& op, std::vector<RegContent>& args, std::vector<RegContent>& res) {
         JSValue lhs = args[0].takeJSValue(f.ctx);
         JSValue rhs = args[1].takeJSValue(f.ctx);
-        assert((JS_IsString(lhs) || JS_IsString(rhs)) && "StringConcat requires a string operand");
+        assert(JS_IsString(lhs) && JS_IsString(rhs) && "StringConcat requires string operands");
         int32_t exception = 0;
         JSValue result = quickjs_ops::stringConcat(f.ctx, lhs, rhs, &exception);
         JS_FreeValue(f.ctx, lhs);
         JS_FreeValue(f.ctx, rhs);
         if (exception) {
+            res.emplace_back(Value(JS_UNDEFINED));
+            res.emplace_back(Value(JS_GetException(f.ctx)));
+            res.emplace_back(RawValue{ true });
+        }
+        else {
+            res.emplace_back(Value(result));
+            res.emplace_back(Value(JS_UNDEFINED));
+            res.emplace_back(RawValue{ false });
+        }
+        return std::nullopt;
+    }
+
+    static std::optional<ExecResult> NumericToString(Frame& f, const Operation& op, std::vector<RegContent>& args, std::vector<RegContent>& res) {
+        JSValue input = args[0].takeJSValue(f.ctx);
+        assert((op.op == Opcode::NumberToString ? JS_IsNumber(input) : JS_IsBigInt(f.ctx, input)) && "NumericToString requires the matching numeric type");
+        JSValue result = JS_ToString(f.ctx, input);
+        JS_FreeValue(f.ctx, input);
+        if (JS_IsException(result)) {
             res.emplace_back(Value(JS_UNDEFINED));
             res.emplace_back(Value(JS_GetException(f.ctx)));
             res.emplace_back(RawValue{ true });

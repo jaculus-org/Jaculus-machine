@@ -113,6 +113,7 @@ static OpcodeInfo getOpcodeInfo(cfg::Opcode op) {
         case Op::CreateError: case Op::StringConcat:
         case Op::BigIntAdd: case Op::BigIntSub: case Op::BigIntMul:
         case Op::ToNumeric: case Op::StringToNumber:
+        case Op::ToString: case Op::NumberToString: case Op::BigIntToString:
         case Op::GetTag: case Op::EnumEq:
         case Op::UnboxI32: case Op::UnboxF64:
         case Op::BoxI32: case Op::BoxF64:
@@ -752,6 +753,7 @@ std::unique_ptr<FunctionBytecode> emitFunction(BytecodeRoot& root, const cfg::Fu
                     case cfg::Opcode::CreateError: case cfg::Opcode::StringConcat:
                     case cfg::Opcode::BigIntAdd: case cfg::Opcode::BigIntSub: case cfg::Opcode::BigIntMul:
                     case cfg::Opcode::ToNumeric: case cfg::Opcode::StringToNumber:
+                    case cfg::Opcode::ToString: case cfg::Opcode::NumberToString: case cfg::Opcode::BigIntToString:
                     case cfg::Opcode::GetTag: case cfg::Opcode::EnumEq:
                     case cfg::Opcode::UnboxI32: case cfg::Opcode::UnboxF64:
                     case cfg::Opcode::BoxI32: case cfg::Opcode::BoxF64:

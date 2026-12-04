@@ -8,6 +8,10 @@ tests:
   - local/basic/cfg-to-number.js
   - local/basic/cfg-to-numeric.js
   - local/basic/cfg-add-numeric.js
+  - local/basic/cfg-to-string.js
+  - local/basic/cfg-string-concat.js
+  - local/negative/cfg-to-string-symbol.js
+  - local/negative/cfg-to-string-object-symbol.js
   - local/negative/cfg-add-mixed.js
   - local/negative/cfg-add-mixed-reverse.js
   - local/negative/cfg-add-symbol-right-conversion.js

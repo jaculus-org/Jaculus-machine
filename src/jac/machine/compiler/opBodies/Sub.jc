@@ -1,33 +1,33 @@
 cfg @SubBody [argCount=2, async=!false, closureCount=0] {
     block ^entry(%r0, %r1) {
         (%r2, %r3) <- GetTag %r0;
-        %r4 <- const.raw.tag [value=0];
-        %r5 <- CmpEqTag %r3, %r4;
+        %r4 <- const [type="enum.Tag", value="Int"];
+        %r5 <- EnumEq %r3, %r4;
     } if (%r5)(^lhsIntRhsIntDispatch, ^lhsFloatDispatch)(%r2, %r1);
     block ^lhsIntRhsIntDispatch(%r0, %r1) {
         (%r2, %r3) <- GetTag %r1;
-        %r4 <- const.raw.tag [value=0];
-        %r5 <- CmpEqTag %r3, %r4;
+        %r4 <- const [type="enum.Tag", value="Int"];
+        %r5 <- EnumEq %r3, %r4;
     } if (%r5)(^intCase, ^lhsIntRhsFloatDispatch)(%r0, %r2);
     block ^lhsIntRhsFloatDispatch(%r0, %r1) {
         (%r2, %r3) <- GetTag %r1;
-        %r4 <- const.raw.tag [value=1];
-        %r5 <- CmpEqTag %r3, %r4;
+        %r4 <- const [type="enum.Tag", value="Float64"];
+        %r5 <- EnumEq %r3, %r4;
     } if (%r5)(^intFloatCase, ^slowCase)(%r0, %r2);
     block ^lhsFloatDispatch(%r0, %r1) {
         (%r2, %r3) <- GetTag %r0;
-        %r4 <- const.raw.tag [value=1];
-        %r5 <- CmpEqTag %r3, %r4;
+        %r4 <- const [type="enum.Tag", value="Float64"];
+        %r5 <- EnumEq %r3, %r4;
     } if (%r5)(^lhsFloatRhsIntDispatch, ^slowCase)(%r2, %r1);
     block ^lhsFloatRhsIntDispatch(%r0, %r1) {
         (%r2, %r3) <- GetTag %r1;
-        %r4 <- const.raw.tag [value=0];
-        %r5 <- CmpEqTag %r3, %r4;
+        %r4 <- const [type="enum.Tag", value="Int"];
+        %r5 <- EnumEq %r3, %r4;
     } if (%r5)(^floatIntCase, ^lhsFloatRhsFloatDispatch)(%r0, %r2);
     block ^lhsFloatRhsFloatDispatch(%r0, %r1) {
         (%r2, %r3) <- GetTag %r1;
-        %r4 <- const.raw.tag [value=1];
-        %r5 <- CmpEqTag %r3, %r4;
+        %r4 <- const [type="enum.Tag", value="Float64"];
+        %r5 <- EnumEq %r3, %r4;
     } if (%r5)(^floatCase, ^slowCase)(%r0, %r2);
     block ^intCase(%r0, %r1) {
         %r2 <- UnboxI32 %r0;
@@ -41,7 +41,7 @@ cfg @SubBody [argCount=2, async=!false, closureCount=0] {
         Kill %r1;
         %r3 <- BoxI32 %r2;
         %r4 <- CreateUndefined;
-        %r5 <- const.raw.bool [value=!false];
+        %r5 <- const [type="raw.bool", value=!false];
     } exit(%r3, %r4, %r5);
     block ^intInexactCase(%r0, %r1, %r2) {
         %r3 <- I32ToF64 %r0;
@@ -50,7 +50,7 @@ cfg @SubBody [argCount=2, async=!false, closureCount=0] {
         %r5 <- SubF64 %r3, %r4;
         %r6 <- BoxF64 %r5;
         %r7 <- CreateUndefined;
-        %r8 <- const.raw.bool [value=!false];
+        %r8 <- const [type="raw.bool", value=!false];
     } exit(%r6, %r7, %r8);
     block ^floatCase(%r0, %r1) {
         %r2 <- UnboxF64 %r0;
@@ -58,7 +58,7 @@ cfg @SubBody [argCount=2, async=!false, closureCount=0] {
         %r4 <- SubF64 %r2, %r3;
         %r5 <- BoxF64 %r4;
         %r6 <- CreateUndefined;
-        %r7 <- const.raw.bool [value=!false];
+        %r7 <- const [type="raw.bool", value=!false];
     } exit(%r5, %r6, %r7);
     block ^intFloatCase(%r0, %r1) {
         %r2 <- UnboxI32 %r0;
@@ -67,7 +67,7 @@ cfg @SubBody [argCount=2, async=!false, closureCount=0] {
         %r5 <- SubF64 %r4, %r3;
         %r6 <- BoxF64 %r5;
         %r7 <- CreateUndefined;
-        %r8 <- const.raw.bool [value=!false];
+        %r8 <- const [type="raw.bool", value=!false];
     } exit(%r6, %r7, %r8);
     block ^floatIntCase(%r0, %r1) {
         %r2 <- UnboxF64 %r0;
@@ -76,7 +76,7 @@ cfg @SubBody [argCount=2, async=!false, closureCount=0] {
         %r5 <- SubF64 %r2, %r4;
         %r6 <- BoxF64 %r5;
         %r7 <- CreateUndefined;
-        %r8 <- const.raw.bool [value=!false];
+        %r8 <- const [type="raw.bool", value=!false];
     } exit(%r6, %r7, %r8);
     block ^slowCase(%r0, %r1) {
         (%r2, %r3, %r4) <- SubSlow %r0, %r1;

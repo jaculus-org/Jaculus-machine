@@ -108,7 +108,7 @@ static OpcodeInfo getOpcodeInfo(cfg::Opcode op) {
         case Op::MakeClosure:       return {{}, {}, true};
         case Op::ToPrimitive: case Op::StringConcat:
         case Op::AddSlow: case Op::SubSlow: case Op::MulSlow:
-        case Op::GetTag: case Op::CmpEqTag:
+        case Op::GetTag: case Op::EnumEq:
         case Op::UnboxI32: case Op::UnboxF64:
         case Op::BoxI32: case Op::BoxF64:
         case Op::AddI32: case Op::SubI32: case Op::MulI32:
@@ -268,7 +268,7 @@ void prepass(const cfg::Function& fun, State& state) {
                 }
                 else if (std::get_if<cfg::RawI32Const>(&const_->value)
                          || std::get_if<cfg::RawF64Const>(&const_->value)
-                         || std::get_if<cfg::RawTagConst>(&const_->value)) {
+                         || std::get_if<cfg::EnumValue>(&const_->value)) {
                     throw _IRGenError("cfg2bc can materialize only RawBool raw constants");
                 }
             }
@@ -743,7 +743,7 @@ std::unique_ptr<FunctionBytecode> emitFunction(BytecodeRoot& root, const cfg::Fu
                     }
                     case cfg::Opcode::ToPrimitive: case cfg::Opcode::StringConcat:
                     case cfg::Opcode::AddSlow: case cfg::Opcode::SubSlow: case cfg::Opcode::MulSlow:
-                    case cfg::Opcode::GetTag: case cfg::Opcode::CmpEqTag:
+                    case cfg::Opcode::GetTag: case cfg::Opcode::EnumEq:
                     case cfg::Opcode::UnboxI32: case cfg::Opcode::UnboxF64:
                     case cfg::Opcode::BoxI32: case cfg::Opcode::BoxF64:
                     case cfg::Opcode::AddI32: case cfg::Opcode::SubI32: case cfg::Opcode::MulI32:
@@ -773,7 +773,7 @@ std::unique_ptr<FunctionBytecode> emitFunction(BytecodeRoot& root, const cfg::Fu
                     }
                     else if (std::get_if<cfg::RawI32Const>(&const_->value)
                              || std::get_if<cfg::RawF64Const>(&const_->value)
-                             || std::get_if<cfg::RawTagConst>(&const_->value)) {
+                             || std::get_if<cfg::EnumValue>(&const_->value)) {
                         throw _IRGenError("cfg2bc can materialize only RawBool raw constants");
                     }
                     else {

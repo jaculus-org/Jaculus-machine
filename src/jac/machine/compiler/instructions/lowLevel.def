@@ -1,7 +1,7 @@
 // JAC_CFG_OP(name, inputs, outputs, body, primitive)
 
-JAC_CFG_OP(GetTag,           1,        2, None, GetTag)            // v -> v, rawTag
-JAC_CFG_OP(CmpEqTag,         2,        1, None, CmpEqTag)          // rawTag rawTag -> rawBool
+JAC_CFG_OP(GetTag,           1,        2, None, GetTag)            // v -> v, enum<Tag>
+JAC_CFG_OP(EnumEq,           2,        1, None, EnumEq)            // enum enum -> rawBool (same domain)
 JAC_CFG_OP(UnboxI32,         1,        1, None, UnboxI32)          // v -> rawI32
 JAC_CFG_OP(UnboxF64,         1,        1, None, UnboxF64)          // v -> rawF64
 JAC_CFG_OP(BoxI32,           1,        1, None, BoxI32)            // rawI32 -> v

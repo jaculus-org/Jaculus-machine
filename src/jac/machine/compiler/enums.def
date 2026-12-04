@@ -1,0 +1,17 @@
+JAC_CFG_ENUM(Tag,
+    MEMBER(Int),
+    MEMBER(Float64),
+    MEMBER(Bool),
+    MEMBER(Undefined),
+    MEMBER(Null),
+    MEMBER(String),
+    MEMBER(Object),
+    MEMBER(Symbol),
+    MEMBER(BigInt),
+    MEMBER(Exception),
+    MEMBER(Uninitialized),
+    MEMBER(Closure),
+    MEMBER(Other)
+)
+
+JAC_CFG_ENUM(PreferredType, MEMBER(Default), MEMBER(String), MEMBER(Number))

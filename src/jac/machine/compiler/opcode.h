@@ -3,26 +3,10 @@
 #include <cassert>
 #include <cstddef>
 #include <cstdint>
+#include "enum.h"
 
 
 namespace jac::cfg {
-
-
-enum class Tag {
-    Int,
-    Float64,
-    Bool,
-    Undefined,
-    Null,
-    String,
-    Object,
-    Symbol,
-    BigInt,
-    Exception,
-    Uninitialized,
-    Closure,
-    Other,
-};
 
 
 enum class Opcode {

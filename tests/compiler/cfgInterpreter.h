@@ -222,7 +222,7 @@ struct Used {};
 
 
 struct RawValue {
-    std::variant<int32_t, double, bool, Tag, Code> v;
+    std::variant<int32_t, double, bool, EnumValue, Code> v;
 
     explicit RawValue(auto value) : v(std::move(value)) {}
 };
@@ -285,12 +285,12 @@ struct RegContent {
     bool isI32() const { return isRawType<int32_t>(); }
     bool isF64() const { return isRawType<double>(); }
     bool isBool() const { return isRawType<bool>(); }
-    bool isTag() const { return isRawType<Tag>(); }
+    bool isEnum() const { return isRawType<EnumValue>(); }
 
     const int32_t& getI32() const { return getRawAs<int32_t>(); }
     const double& getF64() const { return getRawAs<double>(); }
     const bool& getBool() const { return getRawAs<bool>(); }
-    const Tag& getTag() const { return getRawAs<Tag>(); }
+    const EnumValue& getEnum() const { return getRawAs<EnumValue>(); }
 };
 
 
@@ -442,25 +442,6 @@ inline void printState(const Frame& frame) {
         return "<closure>";
     };
 
-    auto tagStr = [](Tag tag) -> const char* {
-        switch (tag) {
-            case Tag::Int: return "Int";
-            case Tag::Float64: return "Float64";
-            case Tag::Bool: return "Bool";
-            case Tag::Undefined: return "Undefined";
-            case Tag::Null: return "Null";
-            case Tag::String: return "String";
-            case Tag::Object: return "Object";
-            case Tag::Symbol: return "Symbol";
-            case Tag::BigInt: return "BigInt";
-            case Tag::Exception: return "Exception";
-            case Tag::Uninitialized: return "Uninitialized";
-            case Tag::Closure: return "Closure";
-            case Tag::Other: return "Other";
-        }
-        return "Unknown";
-    };
-
     auto rawStr = [&](const RawValue& raw) -> std::string {
         return std::visit([&](const auto& value) -> std::string {
             using T = std::decay_t<decltype(value)>;
@@ -473,8 +454,8 @@ inline void printState(const Frame& frame) {
             else if constexpr (std::is_same_v<T, bool>) {
                 return std::string("bool:") + (value ? "true" : "false");
             }
-            else if constexpr (std::is_same_v<T, Tag>) {
-                return std::string("tag:") + tagStr(value);
+            else if constexpr (std::is_same_v<T, EnumValue>) {
+                return std::string(enumInfo(value.domain).name) + "." + std::string(enumMemberName(value));
             }
             else if constexpr (std::is_same_v<T, Code>) {
                 return "<code>";
@@ -515,7 +496,9 @@ inline void evalConstInit(Frame& f, const ConstInit& init) {
         [](RawI32Const value) -> RegContent { return RegContent{ RawValue{ value.v } }; },
         [](RawF64Const value) -> RegContent { return RegContent{ RawValue{ value.v } }; },
         [](RawBoolConst value) -> RegContent { return RegContent{ RawValue{ value.v } }; },
-        [](RawTagConst value) -> RegContent { return RegContent{ RawValue{ value.v } }; }
+        [](EnumValue value) -> RegContent {
+            return RegContent{ RawValue{ value } };
+        }
     }, init.value);
     f.setReg(init.reg, std::move(content));
 }
@@ -1132,10 +1115,16 @@ struct PrimitiveBackend {
         return std::nullopt;
     }
 
-    static std::optional<ExecResult> CmpEqTag(Frame& f, const Operation& op, std::vector<RegContent>& args, std::vector<RegContent>& res) {
-        Tag lhs = args[0].getTag();
-        Tag rhs = args[1].getTag();
-        res.emplace_back(RawValue{ lhs == rhs });
+    static std::optional<ExecResult> EnumEq(Frame& f, const Operation& op, std::vector<RegContent>& args, std::vector<RegContent>& res) {
+        if (!args[0].isEnum() || !args[1].isEnum()) {
+            throw IRGenError("EnumEq requires enum operands");
+        }
+        auto lhs = args[0].getEnum();
+        auto rhs = args[1].getEnum();
+        if (lhs.domain != rhs.domain) {
+            throw IRGenError("EnumEq requires operands from the same enum domain");
+        }
+        res.emplace_back(RawValue{ enumEqual(lhs, rhs) });
         return std::nullopt;
     }
 

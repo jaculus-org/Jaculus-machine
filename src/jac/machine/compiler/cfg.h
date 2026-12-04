@@ -266,15 +266,11 @@ struct RawBoolConst {
     bool v;
 };
 
-struct RawTagConst {
-    Tag v;
-};
-
 struct ConstInit {
     Reg reg;
     std::variant<
         int32_t, double, bool, std::string, PoolConst,
-        RawI32Const, RawF64Const, RawBoolConst, RawTagConst
+        RawI32Const, RawF64Const, RawBoolConst, EnumValue
     > value;
 };
 

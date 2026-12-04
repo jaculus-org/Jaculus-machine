@@ -7,6 +7,7 @@
 #include <utility>
 
 #include "cfgText.h"
+#include "cfgValidate.h"
 
 
 namespace jac::cfg {
@@ -16,29 +17,6 @@ namespace {
 
 
 #include "opBodiesData.h"
-
-
-void checkInstructions(const Function& function) {
-    for (const auto& block : function.blocks) {
-        for (const auto& instruction : block->instructions) {
-            auto* op = std::get_if<Operation>(&instruction->op);
-            if (!op) {
-                continue;
-            }
-            const auto& info = opInfo(op->op);
-            size_t minimumArgs = op->op == Opcode::CallMethod ? 2 : 1;
-            bool validArgs = info.argCount == VARIADIC
-                ? op->args.size() >= minimumArgs
-                : op->args.size() == info.argCount;
-            if (!validArgs || (info.resCount != VARIADIC && op->res.size() != info.resCount)) {
-                throw IRGenError("Invalid operand or result count for '" + std::string(info.name) + "'");
-            }
-        }
-    }
-    for (const auto& constant : function.constPool) {
-        checkInstructions(*std::get<std::unique_ptr<Function>>(constant.value));
-    }
-}
 
 
 }  // namespace
@@ -66,12 +44,7 @@ Function parseOpcodeBody(Opcode opcode, std::string_view source) {
             throw IRGenError("expected a synchronous body with " + std::to_string(info.argCount) +
                              " inputs and no closure captures");
         }
-        for (const auto& block : body.blocks) {
-            if (block->terminator.type == Terminator::Exit && block->terminator.args.size() != info.resCount) {
-                throw IRGenError("expected " + std::to_string(info.resCount) + " exit results");
-            }
-        }
-        checkInstructions(body);
+        validateCfg(body, info.resCount);
         return body;
     }
     catch (const IRGenError& e) {
@@ -81,7 +54,7 @@ Function parseOpcodeBody(Opcode opcode, std::string_view source) {
 
 
 const Function* opcodeBody(Opcode opcode) {
-    (void)opInfo(opcode);
+    opInfo(opcode);
     static const std::map<Opcode, Function> bodies = [] {
         std::map<Opcode, Function> result;
         for (const auto& [op, source] : opcodeSources) {

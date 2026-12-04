@@ -7,6 +7,7 @@
 #include <string_view>
 
 #include <jac/machine/compiler/cfgText.h>
+#include <jac/machine/compiler/cfgValidate.h>
 
 
 namespace cfgRunnerText {
@@ -21,28 +22,7 @@ inline void checkFunction(const jac::cfg::Function& function) {
     if (!function.entry) {
         throw jac::cfg::IRGenError("CFG function requires an entry block");
     }
-    for (const auto& block : function.blocks) {
-        for (const auto& instruction : block->instructions) {
-            const auto* op = std::get_if<jac::cfg::Operation>(&instruction->op);
-            if (!op) {
-                continue;
-            }
-            const auto& info = jac::cfg::opInfo(op->op);
-            const size_t minimumArgs = op->op == jac::cfg::Opcode::CallMethod ? 2 : 1;
-            const bool validArgs = info.argCount == jac::cfg::VARIADIC
-                ? op->args.size() >= minimumArgs
-                : op->args.size() == info.argCount;
-            if (!validArgs ||
-                (info.resCount != jac::cfg::VARIADIC && op->res.size() != info.resCount)) {
-                throw jac::cfg::IRGenError("Invalid CFG operand or result count for '" +
-                                          std::string(info.name) + "'");
-            }
-        }
-        const auto& term = block->terminator;
-        if (term.type == jac::cfg::Terminator::Exit && term.args.size() != 3) {
-            throw jac::cfg::IRGenError("JS function Exit must carry (res, ex, hadEx)");
-        }
-    }
+    jac::cfg::validateCfg(function, 3);
     for (const auto& constant : function.constPool) {
         checkFunction(*std::get<std::unique_ptr<jac::cfg::Function>>(constant.value));
     }

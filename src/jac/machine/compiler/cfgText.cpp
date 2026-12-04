@@ -1,4 +1,5 @@
 #include "cfgText.h"
+#include "cfgValidate.h"
 #include <cctype>
 #include <charconv>
 #include <cmath>
@@ -882,31 +883,37 @@ InstructionNode encodeInstruction(const Instruction& instruction, auto define, a
         const auto& init = std::get<ConstInit>(instruction.op);
         node.name = "const";
         node.results.push_back(define(init.reg));
+        std::string type;
         Metadata value = std::visit([&]<typename T>(const T& constant) -> Metadata {
             if constexpr (std::is_same_v<T, PoolConst>) {
+                type = "pool";
                 return { poolId(constant.id) };
             }
-            else if constexpr (std::is_same_v<T, RawTagConst>) {
-                node.name = "const.raw.tag";
-                return { static_cast<int32_t>(constant.v) };
+            else if constexpr (std::is_same_v<T, EnumValue>) {
+                type = "enum." + std::string(enumInfo(constant.domain).name);
+                return { std::string(enumMemberName(constant)) };
             }
             else if constexpr (std::is_same_v<T, RawI32Const>) {
-                node.name = "const.raw.i32";
+                type = "raw.i32";
                 return { constant.v };
             }
             else if constexpr (std::is_same_v<T, RawF64Const>) {
-                node.name = "const.raw.f64";
+                type = "raw.f64";
                 return { constant.v };
             }
             else if constexpr (std::is_same_v<T, RawBoolConst>) {
-                node.name = "const.raw.bool";
+                type = "raw.bool";
                 return { constant.v };
             }
             else {
+                if constexpr (std::is_same_v<T, int32_t>) type = "js.i32";
+                else if constexpr (std::is_same_v<T, double>) type = "js.f64";
+                else if constexpr (std::is_same_v<T, bool>) type = "js.bool";
+                else if constexpr (std::is_same_v<T, std::string>) type = "js.string";
                 return { constant };
             }
         }, init.value);
-        node.attributes = Entries{ {{ "value", std::move(value) }} };
+        node.attributes = Entries{ {{ "type", Metadata{std::move(type)} }, { "value", std::move(value) }} };
     }
     return node;
 }
@@ -1061,37 +1068,49 @@ ConstValue decodeConstant(const InstructionNode& instruction, const PoolIndices&
     if (!value) {
         throw IRGenError("CFG constant requires a 'value' attribute");
     }
-    if (instruction.name == "const.raw.i32") {
+    const auto* representation = attribute(instruction.attributes, "type");
+    if (!representation) {
+        throw IRGenError("CFG constant requires a 'type' attribute");
+    }
+    const auto type = requireType<std::string>(*representation, "type");
+    if (type == "js.i32") {
+        return requireType<int32_t>(*value, "value");
+    }
+    if (type == "js.f64") {
+        return requireType<double>(*value, "value");
+    }
+    if (type == "js.bool") {
+        return requireType<bool>(*value, "value");
+    }
+    if (type == "js.string") {
+        return requireType<std::string>(*value, "value");
+    }
+    if (type == "pool") {
+        return PoolConst{ lookup(pool, requireType<PoolConstId>(*value, "value").name, "pool constant") };
+    }
+    if (type == "raw.i32") {
         return RawI32Const{ requireType<int32_t>(*value, "value") };
     }
-    if (instruction.name == "const.raw.f64") {
+    if (type == "raw.f64") {
         return RawF64Const{ requireType<double>(*value, "value") };
     }
-    if (instruction.name == "const.raw.bool") {
+    if (type == "raw.bool") {
         return RawBoolConst{ requireType<bool>(*value, "value") };
     }
-    if (instruction.name == "const.raw.tag") {
-        const auto tag = requireType<int32_t>(*value, "value");
-        if (tag < static_cast<int32_t>(Tag::Int) || tag > static_cast<int32_t>(Tag::Other)) {
-            throw IRGenError("Invalid CFG raw tag");
-        }
-        return RawTagConst{ static_cast<Tag>(tag) };
+    if (!type.starts_with("enum.")) {
+        throw IRGenError("Unknown CFG constant type '" + type + "'");
     }
-    if (instruction.name != "const") {
-        throw IRGenError("Unknown CFG constant instruction '" + instruction.name + "'");
+    const auto domainName = type.substr(5);
+    const auto domain = findEnumDomain(domainName);
+    if (!domain) {
+        throw IRGenError("Unknown CFG enum domain '" + domainName + "'");
     }
-    return std::visit([&]<typename T>(const T& constant) -> ConstValue {
-        if constexpr (std::is_same_v<T, PoolConstId>) {
-            return PoolConst{ lookup(pool, constant.name, "pool constant") };
-        }
-        else if constexpr (std::is_same_v<T, int32_t> || std::is_same_v<T, double> ||
-                           std::is_same_v<T, bool> || std::is_same_v<T, std::string>) {
-            return constant;
-        }
-        else {
-            throw IRGenError("Invalid CFG constant value");
-        }
-    }, value->value);
+    const auto memberName = requireType<std::string>(*value, "value");
+    const auto member = findEnumValue(*domain, memberName);
+    if (!member) {
+        throw IRGenError("Unknown CFG enum member '" + domainName + "." + memberName + "'");
+    }
+    return *member;
 }
 
 Opcode decodeOpcode(const std::string& name) {
@@ -1125,7 +1144,7 @@ void decodeBlock(const BlockNode& node, Blocks& blocks, const PoolIndices& pool)
     };
 
     for (const auto& instruction : node.instructions) {
-        if (instruction.name == "const" || instruction.name.starts_with("const.raw.")) {
+        if (instruction.name == "const") {
             if (!instruction.args.empty() || instruction.results.size() != 1) {
                 throw IRGenError("CFG constants require one result and no register operands");
             }
@@ -1230,6 +1249,7 @@ Function decodeFunction(const CfgNode& node) {
         }
     }
     fn.argCount = parameters;
+    validateCfg(fn);
     return fn;
 }
 

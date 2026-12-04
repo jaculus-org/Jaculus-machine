@@ -136,10 +136,8 @@ inline void print(std::ostream& os, const ConstInit& init) {
         else if constexpr (std::is_same_v<std::decay_t<decltype(value)>, RawBoolConst>) {
             os << "RawBool(" << (value.v ? "True" : "False") << ")";
         }
-        else if constexpr (std::is_same_v<std::decay_t<decltype(value)>, RawTagConst>) {
-            os << "RawTag(";
-            print(os, value.v);
-            os << ")";
+        else if constexpr (std::is_same_v<std::decay_t<decltype(value)>, EnumValue>) {
+            os << enumInfo(value.domain).name << "." << enumMemberName(value);
         }
         else {
             os << value;

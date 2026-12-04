@@ -79,7 +79,8 @@ cfg @AddBody [argCount=2, async=!false, closureCount=0] {
         %r8 <- const [type="raw.bool", value=!false];
     } exit(%r6, %r7, %r8);
     block ^slowCase(%r0, %r1) {
-        (%r2, %r3, %r4) <- ToPrimitive %r0;
+        %hint <- const [type="enum.PreferredType", value="Default"];
+        (%r2, %r3, %r4) <- ToPrimitive %r0, %hint;
         (%r5, %r6) <- Dup %r4;
     } if (%r5)(^lhsPrimitiveException, ^lhsPrimitiveSuccess)(%r2, %r1, %r3, %r6);
     block ^lhsPrimitiveException(%r0, %r1, %r2, %r3) {
@@ -88,7 +89,8 @@ cfg @AddBody [argCount=2, async=!false, closureCount=0] {
     block ^lhsPrimitiveSuccess(%r0, %r1, %r2, %r3) {
         Kill %r2;
         Kill %r3;
-        (%r4, %r5, %r6) <- ToPrimitive %r1;
+        %hint <- const [type="enum.PreferredType", value="Default"];
+        (%r4, %r5, %r6) <- ToPrimitive %r1, %hint;
         (%r7, %r8) <- Dup %r6;
     } if (%r7)(^rhsPrimitiveException, ^rhsPrimitiveSuccess)(%r0, %r4, %r5, %r8);
     block ^rhsPrimitiveException(%r0, %r1, %r2, %r3) {

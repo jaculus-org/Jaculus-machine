@@ -15,3 +15,11 @@ JAC_CFG_ENUM(Tag,
 )
 
 JAC_CFG_ENUM(PreferredType, MEMBER(Default), MEMBER(String), MEMBER(Number))
+
+JAC_CFG_ENUM(ErrorKind,
+    MEMBER(Error),
+    MEMBER(TypeError),
+    MEMBER(RangeError),
+    MEMBER(ReferenceError),
+    MEMBER(SyntaxError)
+)

@@ -1,0 +1,39 @@
+cfg @GetMethodBody [argCount=2, async=!false, closureCount=0] {
+    block ^entry(%input, %key) {
+        (%method, %exception, %failed) <- GetV %input, %key;
+        (%failed1, %failed2) <- Dup %failed;
+    } if (%failed1)(^getException, ^fetched)(%method, %exception, %failed2);
+    block ^getException(%result, %exception, %failed) {
+    } exit(%result, %exception, %failed);
+    block ^fetched(%method, %exception, %failed) {
+        Kill %exception;
+        Kill %failed;
+        (%value, %tag) <- GetTag %method;
+        %undefined <- const [type="enum.Tag", value="Undefined"];
+        %absent <- EnumEq %tag, %undefined;
+    } if (%absent)(^success, ^checkNull)(%value);
+    block ^checkNull(%method) {
+        (%value, %tag) <- GetTag %method;
+        %null <- const [type="enum.Tag", value="Null"];
+        %absent <- EnumEq %tag, %null;
+    } if (%absent)(^nullMethod, ^checkCallable)(%value);
+    block ^nullMethod(%method) {
+        Kill %method;
+        %undefined <- CreateUndefined;
+    } jump ^success(%undefined);
+    block ^checkCallable(%method) {
+        (%value, %callable) <- IsCallable %method;
+    } if (%callable)(^success, ^typeError)(%value);
+    block ^success(%value) {
+        %exception <- CreateUndefined;
+        %failed <- const [type="raw.bool", value=!false];
+    } exit(%value, %exception, %failed);
+    block ^typeError(%method) {
+        Kill %method;
+        %result <- CreateUndefined;
+        %kind <- const [type="enum.ErrorKind", value="TypeError"];
+        %message <- const [type="js.string", value="Property is not callable"];
+        %exception <- CreateError %kind, %message;
+        %failed <- const [type="raw.bool", value=!true];
+    } exit(%result, %exception, %failed);
+}

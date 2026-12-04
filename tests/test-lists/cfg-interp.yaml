@@ -3,6 +3,16 @@ harness_dir: tests/test-files/local/harness
 tests:
   - local/basic/pass.js
   - local/basic/cfg-arithmetic-slow-path.js
+  - local/basic/cfg-to-primitive.js
+  - local/basic/cfg-to-primitive-fallback.js
+  - local/negative/cfg-to-primitive-exotic-call-throws.js
+  - local/negative/cfg-to-primitive-exotic-getter-throws.js
+  - local/negative/cfg-to-primitive-exotic-object-result.js
+  - local/negative/cfg-to-primitive-first-call-throws.js
+  - local/negative/cfg-to-primitive-noncallable-exotic.js
+  - local/negative/cfg-to-primitive-ordinary-noncallables.js
+  - local/negative/cfg-to-primitive-ordinary-object-results.js
+  - local/negative/cfg-to-primitive-second-getter-throws.js
   - local/basic/cfg-cross-block-carry.js
   - local/basic/exit-return.js
   - local/basic/fail-runtime.js

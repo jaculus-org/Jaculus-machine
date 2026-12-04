@@ -1,0 +1,8 @@
+// JAC_CFG_OP(name, inputs, outputs, body, primitive)
+
+JAC_CFG_OP(Add,              2,        3, Add,  None)              // a a -> a, ex, ex?
+JAC_CFG_OP(Sub,              2,        3, Sub,  None)              // a a -> a, ex, ex?
+JAC_CFG_OP(Mul,              2,        3, Mul,  None)              // a a -> a, ex, ex?
+JAC_CFG_OP(ToPrimitive,      2,        3, ToPrimitive, None)       // v hint -> v, ex, ex?
+JAC_CFG_OP(OrdinaryToPrimitive, 2,     3, OrdinaryToPrimitive, None) // object hint -> primitive, ex, ex?
+JAC_CFG_OP(GetMethod,        2,        3, GetMethod, None)         // v propertyKey -> callable|undefined, ex, ex?

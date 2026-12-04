@@ -1,0 +1,78 @@
+cfg @ToPrimitiveBody [argCount=2, async=!false, closureCount=0] {
+    block ^entry(%input, %hint) {
+        (%value, %object) <- IsObject %input;
+    } if (%object)(^object, ^primitive)(%value, %hint);
+    block ^primitive(%value, %hint) {
+        Kill %hint;
+        %exception <- CreateUndefined;
+        %failed <- const [type="raw.bool", value=!false];
+    } exit(%value, %exception, %failed);
+    block ^object(%input, %hint) {
+        (%input1, %input2) <- Dup %input;
+        %symbol <- const [type="js.symbol", value="toPrimitive"];
+        (%method, %exception, %failed) <- GetMethod %input1, %symbol;
+        (%failed1, %failed2) <- Dup %failed;
+    } if (%failed1)(^lookupException, ^methodFetched)(%input2, %hint, %method, %exception, %failed2);
+    block ^lookupException(%input, %hint, %result, %exception, %failed) {
+        Kill %input;
+        Kill %hint;
+    } exit(%result, %exception, %failed);
+    block ^methodFetched(%input, %hint, %method, %exception, %failed) {
+        Kill %exception;
+        Kill %failed;
+        (%value, %tag) <- GetTag %method;
+        %undefined <- const [type="enum.Tag", value="Undefined"];
+        %absent <- EnumEq %tag, %undefined;
+    } if (%absent)(^ordinary, ^chooseHint)(%input, %hint, %value);
+    block ^ordinary(%input, %hint, %method) {
+        Kill %method;
+        (%hint1, %hint2) <- Dup %hint;
+        %default <- const [type="enum.PreferredType", value="Default"];
+        %isDefault <- EnumEq %hint1, %default;
+    } if (%isDefault)(^defaultOrdinary, ^ordinaryCall)(%input, %hint2);
+    block ^defaultOrdinary(%input, %hint) {
+        Kill %hint;
+        %number <- const [type="enum.PreferredType", value="Number"];
+    } jump ^ordinaryCall(%input, %number);
+    block ^ordinaryCall(%input, %hint) {
+        (%result, %exception, %failed) <- OrdinaryToPrimitive %input, %hint;
+    } exit(%result, %exception, %failed);
+    block ^chooseHint(%input, %hint, %method) {
+        (%hint1, %hint2) <- Dup %hint;
+        %string <- const [type="enum.PreferredType", value="String"];
+        %isString <- EnumEq %hint1, %string;
+    } if (%isString)(^stringHint, ^checkNumberHint)(%input, %hint2, %method);
+    block ^stringHint(%input, %hint, %method) {
+        Kill %hint;
+        %argument <- const [type="js.string", value="string"];
+    } jump ^exoticCall(%input, %method, %argument);
+    block ^checkNumberHint(%input, %hint, %method) {
+        %number <- const [type="enum.PreferredType", value="Number"];
+        %isNumber <- EnumEq %hint, %number;
+    } if (%isNumber)(^numberHint, ^defaultHint)(%input, %method);
+    block ^numberHint(%input, %method) {
+        %argument <- const [type="js.string", value="number"];
+    } jump ^exoticCall(%input, %method, %argument);
+    block ^defaultHint(%input, %method) {
+        %argument <- const [type="js.string", value="default"];
+    } jump ^exoticCall(%input, %method, %argument);
+    block ^exoticCall(%input, %method, %argument) {
+        (%result, %exception, %failed) <- CallMethod %input, %method, %argument;
+        (%failed1, %failed2) <- Dup %failed;
+    } if (%failed1)(^return, ^checkResult)(%result, %exception, %failed2);
+    block ^return(%result, %exception, %failed) {
+    } exit(%result, %exception, %failed);
+    block ^checkResult(%result, %exception, %failed) {
+        (%value, %object) <- IsObject %result;
+    } if (%object)(^invalidResult, ^return)(%value, %exception, %failed);
+    block ^invalidResult(%value, %exception, %failed) {
+        Kill %value;
+        Kill %exception;
+        Kill %failed;
+        %result <- CreateUndefined;
+        %kind <- const [type="enum.ErrorKind", value="TypeError"];
+        %message <- const [type="js.string", value="Symbol.toPrimitive must return a primitive value"];
+        %error <- CreateError %kind, %message;
+        %failure <- const [type="raw.bool", value=!true];
+    } exit(%result, %error, %failure);
+}

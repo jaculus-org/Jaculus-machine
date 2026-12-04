@@ -1039,21 +1039,56 @@ struct PrimitiveBackend {
         return std::nullopt;
     }
 
-    static std::optional<ExecResult> ToPrimitive(Frame& f, const Operation& op, std::vector<RegContent>& args, std::vector<RegContent>& res) {
-        JSValue value = args[0].takeJSValue(f.ctx);
-        int32_t exception = 0;
-        JSValue result = quickjs_ops::toPrimitive(f.ctx, value, &exception);
-        JS_FreeValue(f.ctx, value);
-        if (exception) {
-            res.emplace_back(Value(JS_UNDEFINED));
-            res.emplace_back(Value(JS_GetException(f.ctx)));
-            res.emplace_back(RawValue{ true });
+    static std::optional<ExecResult> IsObject(Frame& f, const Operation& op, std::vector<RegContent>& args, std::vector<RegContent>& res) {
+        const auto value = args[0].getValue();
+        bool object = std::holds_alternative<Closure>(value.val) || JS_IsObject(std::get<JSValue>(value.val));
+        res.emplace_back(args[0].takeContent());
+        res.emplace_back(RawValue{ object });
+        return std::nullopt;
+    }
+
+    static std::optional<ExecResult> IsCallable(Frame& f, const Operation& op, std::vector<RegContent>& args, std::vector<RegContent>& res) {
+        const auto value = args[0].getValue();
+        bool callable = std::holds_alternative<Closure>(value.val) || JS_IsFunction(f.ctx, std::get<JSValue>(value.val));
+        res.emplace_back(args[0].takeContent());
+        res.emplace_back(RawValue{ callable });
+        return std::nullopt;
+    }
+
+    static std::optional<ExecResult> CreateError(Frame& f, const Operation& op, std::vector<RegContent>& args, std::vector<RegContent>& res) {
+        const auto kind = static_cast<ErrorKind>(args[0].getEnum().member);
+        JSValue message = args[1].takeJSValue(f.ctx);
+        JSValue error = JS_UNDEFINED;
+        switch (kind) {
+            case ErrorKind::Error:
+                error = JS_NewError(f.ctx);
+                break;
+            case ErrorKind::TypeError:
+                JS_ThrowTypeError(f.ctx, "%s", "");
+                error = JS_GetException(f.ctx);
+                break;
+            case ErrorKind::RangeError:
+                JS_ThrowRangeError(f.ctx, "%s", "");
+                error = JS_GetException(f.ctx);
+                break;
+            case ErrorKind::ReferenceError:
+                JS_ThrowReferenceError(f.ctx, "%s", "");
+                error = JS_GetException(f.ctx);
+                break;
+            case ErrorKind::SyntaxError:
+                JS_ThrowSyntaxError(f.ctx, "%s", "");
+                error = JS_GetException(f.ctx);
+                break;
         }
-        else {
-            res.emplace_back(Value(result));
-            res.emplace_back(Value(JS_UNDEFINED));
-            res.emplace_back(RawValue{ false });
+        if (JS_IsException(error)) {
+            JS_FreeValue(f.ctx, message);
+            error = JS_GetException(f.ctx);
         }
+        else if (JS_DefinePropertyValueStr(f.ctx, error, "message", message, JS_PROP_WRITABLE | JS_PROP_CONFIGURABLE) < 0) {
+            JS_FreeValue(f.ctx, error);
+            error = JS_GetException(f.ctx);
+        }
+        res.emplace_back(Value(error));
         return std::nullopt;
     }
 

@@ -107,7 +107,10 @@ static OpcodeInfo getOpcodeInfo(cfg::Opcode op) {
         case Op::Construct:         return {{}, {}, true};
         case Op::Await:             return {{0}, {}};
         case Op::MakeClosure:       return {{}, {}, true};
-        case Op::ToPrimitive: case Op::StringConcat:
+        case Op::ToPrimitive: case Op::OrdinaryToPrimitive:
+        case Op::GetMethod: case Op::GetV: case Op::Get:
+        case Op::IsObject: case Op::IsCallable:
+        case Op::CreateError: case Op::StringConcat:
         case Op::AddSlow: case Op::SubSlow: case Op::MulSlow:
         case Op::GetTag: case Op::EnumEq:
         case Op::UnboxI32: case Op::UnboxF64:
@@ -742,7 +745,10 @@ std::unique_ptr<FunctionBytecode> emitFunction(BytecodeRoot& root, const cfg::Fu
                         writeInt<4>(bc.bytecode, it->second);
                         break;
                     }
-                    case cfg::Opcode::ToPrimitive: case cfg::Opcode::StringConcat:
+                    case cfg::Opcode::ToPrimitive: case cfg::Opcode::OrdinaryToPrimitive:
+                    case cfg::Opcode::GetMethod: case cfg::Opcode::GetV: case cfg::Opcode::Get:
+                    case cfg::Opcode::IsObject: case cfg::Opcode::IsCallable:
+                    case cfg::Opcode::CreateError: case cfg::Opcode::StringConcat:
                     case cfg::Opcode::AddSlow: case cfg::Opcode::SubSlow: case cfg::Opcode::MulSlow:
                     case cfg::Opcode::GetTag: case cfg::Opcode::EnumEq:
                     case cfg::Opcode::UnboxI32: case cfg::Opcode::UnboxF64:

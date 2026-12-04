@@ -1,2 +1,3 @@
-#include "instructions/interpreter.def"
+#include "instructions/core.def"
+#include "instructions/abstract.def"
 #include "instructions/lowLevel.def"

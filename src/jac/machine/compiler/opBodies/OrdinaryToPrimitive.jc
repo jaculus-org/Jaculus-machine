@@ -1,0 +1,88 @@
+cfg @OrdinaryToPrimitiveBody [argCount=2, async=!false, closureCount=0] {
+    block ^entry(%input, %hint) {
+        %string <- const [type="enum.PreferredType", value="String"];
+        %stringFirst <- EnumEq %hint, %string;
+    } if (%stringFirst)(^stringOrder, ^numberOrder)(%input);
+    block ^stringOrder(%input) {
+        %first <- const [type="js.string", value="toString"];
+        %second <- const [type="js.string", value="valueOf"];
+    } jump ^firstLookup(%input, %first, %second);
+    block ^numberOrder(%input) {
+        %first <- const [type="js.string", value="valueOf"];
+        %second <- const [type="js.string", value="toString"];
+    } jump ^firstLookup(%input, %first, %second);
+    block ^firstLookup(%input, %first, %second) {
+        (%input1, %input2) <- Dup %input;
+        (%method, %exception, %failed) <- Get %input1, %first;
+        (%failed1, %failed2) <- Dup %failed;
+    } if (%failed1)(^firstException, ^firstFetched)(%input2, %second, %method, %exception, %failed2);
+    block ^firstException(%input, %second, %result, %exception, %failed) {
+        Kill %input;
+        Kill %second;
+    } exit(%result, %exception, %failed);
+    block ^firstFetched(%input, %second, %method, %exception, %failed) {
+        Kill %exception;
+        Kill %failed;
+        (%value, %callable) <- IsCallable %method;
+    } if (%callable)(^firstCall, ^firstNotCallable)(%input, %second, %value);
+    block ^firstNotCallable(%input, %second, %method) {
+        Kill %method;
+    } jump ^secondLookup(%input, %second);
+    block ^firstCall(%input, %second, %method) {
+        (%input1, %input2) <- Dup %input;
+        (%result, %exception, %failed) <- CallMethod %input1, %method;
+        (%failed1, %failed2) <- Dup %failed;
+    } if (%failed1)(^firstException, ^firstResult)(%input2, %second, %result, %exception, %failed2);
+    block ^firstResult(%input, %second, %result, %exception, %failed) {
+        Kill %exception;
+        Kill %failed;
+        (%value, %object) <- IsObject %result;
+    } if (%object)(^firstObjectResult, ^firstPrimitiveResult)(%input, %second, %value);
+    block ^firstObjectResult(%input, %second, %result) {
+        Kill %result;
+    } jump ^secondLookup(%input, %second);
+    block ^firstPrimitiveResult(%input, %second, %result) {
+        Kill %input;
+        Kill %second;
+        %exception <- CreateUndefined;
+        %failed <- const [type="raw.bool", value=!false];
+    } exit(%result, %exception, %failed);
+    block ^secondLookup(%input, %second) {
+        (%input1, %input2) <- Dup %input;
+        (%method, %exception, %failed) <- Get %input1, %second;
+        (%failed1, %failed2) <- Dup %failed;
+    } if (%failed1)(^secondGetException, ^secondFetched)(%input2, %method, %exception, %failed2);
+    block ^secondGetException(%input, %result, %exception, %failed) {
+        Kill %input;
+    } exit(%result, %exception, %failed);
+    block ^secondFetched(%input, %method, %exception, %failed) {
+        Kill %exception;
+        Kill %failed;
+        (%value, %callable) <- IsCallable %method;
+    } if (%callable)(^secondCall, ^secondNotCallable)(%input, %value);
+    block ^secondNotCallable(%input, %method) {
+        Kill %input;
+        Kill %method;
+    } jump ^typeError();
+    block ^secondCall(%input, %method) {
+        (%result, %exception, %failed) <- CallMethod %input, %method;
+        (%failed1, %failed2) <- Dup %failed;
+    } if (%failed1)(^return, ^secondResult)(%result, %exception, %failed2);
+    block ^return(%result, %exception, %failed) {
+    } exit(%result, %exception, %failed);
+    block ^secondResult(%result, %exception, %failed) {
+        (%value, %object) <- IsObject %result;
+    } if (%object)(^secondObjectResult, ^return)(%value, %exception, %failed);
+    block ^secondObjectResult(%result, %exception, %failed) {
+        Kill %result;
+        Kill %exception;
+        Kill %failed;
+    } jump ^typeError();
+    block ^typeError() {
+        %undefined <- CreateUndefined;
+        %kind <- const [type="enum.ErrorKind", value="TypeError"];
+        %message <- const [type="js.string", value="Cannot convert object to primitive value"];
+        %error <- CreateError %kind, %message;
+        %failure <- const [type="raw.bool", value=!true];
+    } exit(%undefined, %error, %failure);
+}
